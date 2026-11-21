@@ -5,15 +5,16 @@ import path from "node:path";
 import test from "node:test";
 import { DANGER_CHECKS, detectY3 } from "../lib/phase4-checks.js";
 import { scanVerifiedSiteFilesForY3 } from "../lib/phase4-y3.js";
+import { detectY4, scanVerifiedSiteFilesForY4 } from "../lib/phase4-y4.js";
 import { expectedStoragePath, sha256 } from "../lib/phase3-files.js";
 import { xlayerSettings } from "../config/settings.js";
 
-const fixtureRoot = path.resolve("scripts/phase4-fixtures/y3");
+const fixtureRoot = path.resolve("scripts/phase4-fixtures");
 const rpcUrl = xlayerSettings.rpcUrls[0];
 const bytes = (value) => new TextEncoder().encode(value);
 
-async function loadFixture(name) {
-  const filename = path.join(fixtureRoot, name);
+async function loadFixture(name, check = "y3") {
+  const filename = path.join(fixtureRoot, check, name);
   return readFile(filename, "utf8");
 }
 
@@ -64,8 +65,9 @@ test("registers every Phase 4 check with only Y3 implemented and exact reasons",
     "R1", "R2", "R3", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6",
   ]);
   assert.deepEqual(DANGER_CHECKS.map(({ reasonEn, reasonZh }) => [reasonEn, reasonZh]), expectedReasons);
-  assert.equal(DANGER_CHECKS.filter((check) => check.implemented).length, 1);
+  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["Y3", "Y4"]);
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y3").level, "YELLOW");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y4").level, "YELLOW");
 });
 
 test("planted fixture finds external resources and data requests with file-specific evidence", async () => {
@@ -311,6 +313,184 @@ test("a clean fixture persists zero Y3 signs", async () => {
     });
     assert.deepEqual(result.findings, []);
     assert.deepEqual(db.signs, []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("Y4 detects WebSocket constructors, dynamic endpoints, and WebRTC with safe ICE evidence", async () => {
+  const filePath = "planted/connections.js";
+  const content = await loadFixture("planted/connections.js", "y4");
+  const findings = detectY4({ filePath, content });
+  assert.equal(findings.length, 5);
+  assert.equal(findings.filter((finding) => finding.evidence.startsWith("WebSocket connection")).length, 3);
+  assert.ok(findings.some((finding) => finding.evidence.includes("wss://socket.example/live")));
+  assert.ok(findings.some((finding) => finding.evidence.includes("ws://socket.example/events")));
+  assert.ok(findings.some((finding) => finding.evidence.includes("dynamic endpoint (socketEndpoint)")));
+  assert.equal(findings.filter((finding) => finding.evidence.startsWith("RTCPeerConnection")).length, 2);
+  const iceFinding = findings.find((finding) => finding.evidence.includes("ICE:"));
+  assert.ok(iceFinding.evidence.includes("stun:stun.example:3478"));
+  assert.ok(iceFinding.evidence.includes("turn:relay.example:3478"));
+  assert.doesNotMatch(iceFinding.evidence, /alice|secret|must-not-be-saved|access_token/);
+  assert.ok(findings.every((finding) =>
+    finding.checkId === "Y4" &&
+    finding.level === "YELLOW" &&
+    finding.filePath === filePath &&
+    finding.line > 0 &&
+    finding.column > 0 &&
+    finding.evidence.length <= 300,
+  ));
+});
+
+test("Y4 does not flag comments, documentation strings, unused URLs, HTTPS, or external HTML links", async () => {
+  const html = await loadFixture("clean/index.html", "y4");
+  const minified = await loadFixture("clean/client.min.js", "y4");
+  assert.deepEqual(detectY4({ filePath: "clean/index.html", content: html }), []);
+  assert.deepEqual(detectY4({ filePath: "clean/client.min.js", content: minified }), []);
+  assert.deepEqual(detectY4({
+    filePath: "clean/negative.js",
+    content: [
+      '// new WebSocket("ws://comment.example")',
+      '/* new RTCPeerConnection({ iceServers: ["turn:comment.example"] }) */',
+      'const docs = "RTCPeerConnection and WebSocket are documented here";',
+      'const unused = "wss://unused.example/socket";',
+      'fetch("https://api.example/data.json");',
+    ].join("\n"),
+  }), []);
+});
+
+test("Y4 recognises active WebSocket protocol use without excluding WSS RPC endpoints", () => {
+  const content = 'new WebSocket("wss://rpc.example/socket");';
+  const findings = detectY4({ filePath: "rpc.js", content });
+  assert.equal(findings.length, 1);
+  assert.match(findings[0].evidence, /wss:\/\/rpc\.example\/socket/);
+  assert.deepEqual(detectY3({ filePath: "rpc.js", content }), []);
+  const https = 'fetch("https://rpc.example/json-rpc");';
+  assert.deepEqual(detectY4({ filePath: "rpc.js", content: https }), []);
+  assert.equal(detectY3({ filePath: "rpc.js", content: https }).length, 1);
+});
+
+test("Y4 handles inline HTML scripts and malformed JavaScript without throwing", () => {
+  const html = '<!-- <script>new WebSocket("wss://comment.example")</script> -->'
+    + '<script>new WebSocket(endpoint); new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.example" }] });</script>';
+  const findings = detectY4({ filePath: "index.html", content: html });
+  assert.equal(findings.length, 2);
+  assert.ok(findings.every((finding) => finding.filePath === "index.html" && finding.line === 1));
+  const svg = detectY4({
+    filePath: "vector.svg",
+    content: '<svg><script>new WebSocket("wss://socket.example/svg")</script></svg>',
+  });
+  assert.equal(svg.length, 1);
+  assert.ok(svg[0].evidence.includes("wss://socket.example/svg"));
+  assert.doesNotThrow(() => detectY4({ filePath: "broken.js", content: "new WebSocket( ; new RTCPeerConnection({" }));
+  assert.doesNotThrow(() => detectY4({ filePath: "broken.html", content: "<script>new WebSocket(" }));
+});
+
+test("Y4 signs persist with Site and File identity and are replaced on repeat scans", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-y4-"));
+  try {
+    const content = await loadFixture("planted/connections.js", "y4");
+    const relativePath = expectedStoragePath(7, "connections.js");
+    const absolutePath = path.resolve(projectRoot, relativePath);
+    await mkdir(path.dirname(absolutePath), { recursive: true });
+    await writeFile(absolutePath, bytes(content));
+    const fingerprint = sha256(bytes(content));
+    const siteRecord = {
+      id: 7,
+      address: "1.2.344.tape",
+      files: [{
+        id: 11,
+        siteId: 7,
+        path: "connections.js",
+        type: "application/javascript",
+        size: bytes(content).length,
+        fingerprint,
+        storagePath: relativePath,
+        contentSha256: fingerprint,
+        integrityStatus: "VERIFIED",
+        downloadStatus: "DOWNLOADED_VERIFIED",
+        changeStatus: "NEW",
+      }],
+    };
+    const db = memoryPrisma([
+      { siteId: 99, fileId: 999, checkId: "Y4", level: "YELLOW", shortEvidence: "unrelated" },
+      { siteId: 7, fileId: 11, checkId: "Y3", level: "YELLOW", shortEvidence: "unrelated check" },
+      { siteId: 7, fileId: 11, checkId: "Y4", level: "YELLOW", shortEvidence: "old finding" },
+    ]);
+    const options = { siteRecord, prisma: db, projectRoot };
+    const first = await scanVerifiedSiteFilesForY4(options);
+    const firstSigns = db.signs.filter((sign) => sign.siteId === 7 && sign.fileId === 11 && sign.checkId === "Y4");
+    assert.equal(first.filesScanned, 1);
+    assert.equal(firstSigns.length, first.findings.length);
+    assert.equal(firstSigns.length, 5);
+    assert.ok(firstSigns.every((sign) =>
+      sign.siteId === 7 &&
+      sign.fileId === 11 &&
+      sign.checkId === "Y4" &&
+      sign.level === "YELLOW" &&
+      sign.shortEvidence.startsWith("connections.js:"),
+    ));
+    const savedEvidence = firstSigns.map((sign) => sign.shortEvidence).sort();
+    const second = await scanVerifiedSiteFilesForY4(options);
+    const secondSigns = db.signs.filter((sign) => sign.siteId === 7 && sign.fileId === 11 && sign.checkId === "Y4");
+    assert.deepEqual(secondSigns.map((sign) => sign.shortEvidence).sort(), savedEvidence);
+    assert.equal(second.findings.length, first.findings.length);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 99).length, 1);
+    assert.equal(db.signs.filter((sign) => sign.checkId === "Y3").length, 1);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("clean Y4 fixture and unverified or corrupt content create no Y4 signs", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-y4-negative-"));
+  try {
+    const clean = await loadFixture("clean/index.html", "y4");
+    const cleanPath = expectedStoragePath(7, "index.html");
+    await mkdir(path.dirname(path.resolve(projectRoot, cleanPath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, cleanPath), bytes(clean));
+    const cleanHash = sha256(bytes(clean));
+    const db = memoryPrisma();
+    const cleanResult = await scanVerifiedSiteFilesForY4({
+      siteRecord: {
+        id: 7,
+        address: "1.2.344.tape",
+        files: [{
+          id: 12, siteId: 7, path: "index.html", type: "text/html", size: bytes(clean).length,
+          fingerprint: cleanHash, storagePath: cleanPath, contentSha256: cleanHash,
+          integrityStatus: "VERIFIED", downloadStatus: "UNCHANGED_VERIFIED", changeStatus: "UNCHANGED",
+        }],
+      },
+      prisma: db,
+      projectRoot,
+    });
+    assert.deepEqual(cleanResult.findings, []);
+    assert.deepEqual(db.signs, []);
+
+    const hostile = 'new WebSocket("wss://outside.example");';
+    const hostilePath = expectedStoragePath(8, "socket.js");
+    await mkdir(path.dirname(path.resolve(projectRoot, hostilePath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, hostilePath), bytes(hostile));
+    const hostileHash = sha256(bytes(hostile));
+    const baseFile = {
+      id: 13, siteId: 8, path: "socket.js", type: "application/javascript", size: bytes(hostile).length,
+      fingerprint: hostileHash, storagePath: hostilePath, contentSha256: hostileHash,
+      integrityStatus: "VERIFIED", downloadStatus: "UNCHANGED_VERIFIED", changeStatus: "UNCHANGED",
+    };
+    const unverified = await scanVerifiedSiteFilesForY4({
+      siteRecord: { id: 8, address: "1.2.345.tape", files: [{ ...baseFile, downloadStatus: "INCOMPLETE" }] },
+      prisma: db,
+      projectRoot,
+    });
+    assert.equal(unverified.files[0].skipped, "NOT_VERIFIED");
+    assert.equal(db.signs.length, 0);
+    const corrupt = await scanVerifiedSiteFilesForY4({
+      siteRecord: { id: 8, address: "1.2.345.tape", files: [{ ...baseFile, contentSha256: `0x${"0".repeat(64)}` }] },
+      prisma: db,
+      projectRoot,
+    });
+    assert.equal(corrupt.files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal(db.signs.length, 0);
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }

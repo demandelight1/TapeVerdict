@@ -48,10 +48,9 @@ Build the checks that look for danger signs in a site's files, then turn the sig
 
 ## Step 1 evidence: Y3
 
-The shared registry and Y3 implementation are in `lib/phase4-checks.js` and
-`lib/phase4-y3.js`. The registry contains R1, R2, R3, Y1, Y2, Y3, Y4, Y5 and
-Y6 with the reason text from `03-DANGER-CHECKS.md`; Y3 is the only implemented
-check.
+The shared registry in `lib/phase4-checks.js` contains R1, R2, R3, Y1, Y2, Y3,
+Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. Y3 and Y4 are
+implemented; the other seven checks remain unimplemented.
 
 Y3 reads current stored HTML, JavaScript, CSS, JSON/webmanifest and SVG only
 when the File record is marked `DOWNLOADED_VERIFIED` or `UNCHANGED_VERIFIED`,
@@ -73,10 +72,46 @@ repeat processing, zero findings, invalid/unverified stored content, and
 preservation of unrelated signs. `npm run phase4:test` passes all 10 tests.
 No real sites or production database were scanned or changed.
 
-This verifies the first Phase 4 check only. It does not establish a GREEN
-rating for the clean fixture because colour aggregation has not been built;
-all other checks, the colour rule, report facts and real-site runs remain
-unimplemented.
+## Step 2 evidence: Y4
+
+`lib/phase4-y4.js` implements static Y4 detection. It recognizes JavaScript
+`new WebSocket(...)` calls, including `window`, `globalThis` and `self`
+qualified constructors, and direct `RTCPeerConnection(...)` or
+`new RTCPeerConnection(...)` use. It also examines inline scripts in HTML and
+SVG. A WebSocket constructor is a finding whether its endpoint is a literal,
+a simple string-bound variable, or dynamically supplied. Literal `ws://` and
+`wss://` endpoints are included in evidence when available. WSS endpoints are
+not excluded for resembling blockchain RPC endpoints; only Y3 excludes its
+configured HTTP RPC calls.
+
+Comments and string contents are tokenized separately, so documentation
+mentions and unused WebSocket URLs do not trigger Y4. Ordinary HTTPS requests
+and external links are not Y4. WebRTC findings include ICE server URLs when
+present; endpoint credentials and query strings are omitted from evidence.
+Findings record the file and source location, and the evidence is bounded.
+Detection is static: it does not prove a code path executes at runtime, resolve
+arbitrary endpoint expressions, or attempt any socket/WebRTC connection.
+
+Y4 uses the same verified-file checks and transactional Sign replacement as
+Y3 through `lib/phase4-verified-files.js`. Only verified local stored content
+is analyzed. Each reprocessing replaces that File's Y4 signs, leaving other
+checks' signs and unrelated Sites untouched. The synthetic fixtures are in
+`scripts/phase4-fixtures/y4/planted/` and
+`scripts/phase4-fixtures/y4/clean/`. The planted fixture detects two literal
+WebSocket endpoints, one dynamic endpoint, a plain peer-connection
+constructor, and a peer connection with ICE servers. The clean fixture yields
+no Y4 findings for HTTPS fetches, external links, local resources, comments,
+documentation strings, unused WSS text, or minified JavaScript. Tests also
+cover inline HTML/SVG scripts, malformed input, evidence/location, safe ICE
+redaction, WSS RPC classification, Sign identity/idempotency, and rejection
+of unverified or corrupt content. `npm run phase4:test` passes all 16 tests,
+including the Y3 regression tests. No real sites or production database were
+scanned or changed.
+
+Y3 and Y4 are the only implemented checks so far. The clean fixture has no
+Y4 signs; it is not assigned a GREEN rating because colour aggregation has
+not been built. Y6 and all remaining checks, report facts, the colour rule and
+real-site runs remain unimplemented.
 
 ### Decisions to make before colour/report implementation
 

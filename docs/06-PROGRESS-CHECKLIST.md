@@ -38,7 +38,7 @@ The 96,000-byte JavaScript fingerprint mismatch on `10.2.4.tape` is separately r
 ## Phase 4. Danger checks
 
 - [x] Y3 catches its test page
-- [ ] Y4 catches its test page
+- [x] Y4 catches its test page
 - [ ] Y6 catches its test page
 - [ ] Y1 catches its test page
 - [ ] Y2 catches its test page
