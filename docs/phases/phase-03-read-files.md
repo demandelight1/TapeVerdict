@@ -35,6 +35,173 @@ For every site in the Site table:
 - SVG files can contain code. They count as text files.
 - Keep the downloaded text somewhere the checks in Phase 4 can read it.
 
+## Implementation and verification record
+
+The standalone scanner is `npm run phase3:read`. It uses the TapeKit kernel, stores file metadata and retrieval status in `File`, and writes only verified text bytes under the ignored `.tapeverdict-data/site-files/` directory. The configured per-text-file limit is 2 MiB. Scanner reads use bounded retries (up to three retries with exponential backoff); full inventory runs were serialized with `--concurrency=1`.
+
+### Known-site and inactive-site checks
+
+- Scan #18 checked `1.2.344.tape`: 15 unique files, 11 binary skips, four already-verified text files unchanged, no errors.
+- Scan #19 checked `1.2.387.tape`: three new text files downloaded and verified, no errors.
+- Scan #20 checked inactive `1.2.0.tape`: the site resolved as unpaid/inactive; its one file's metadata was recorded, content was not read, and the site was marked GREY without stopping the scan.
+- Two existing `deweb.json` files (`2.2.333.tape` and `1.2.410.tape`) were recorded as verified and unchanged. The scan had no metadata parse failures.
+- Phase 3 unit tests cover new, unchanged, changed, and removed fingerprints; the changed-content test verifies a changed fingerprint triggers a new read.
+
+### Full-inventory history
+
+All prior scan records are preserved.
+
+| Scan | Scope and result |
+|---|---|
+| #21 | Initial 84-site run was partial: 1,177 reported paths, 1,093 new File rows, 19 unchanged, 201 verified text downloads, 836 binary skips, 68 file retrieval failures. The scanner's aggregate error/warning counters at this time were double-added; the stored 218/62 totals represent 109/31 observations. The main failure was transient RPC quorum shortages, and some sites were not classified. |
+| #22 | Retry-enabled 84-site run checked all sites and recorded 2,646 reported paths. It recovered the inventory but exposed 10 errors and 196 warnings; the stored aggregate displayed 20/392 due to the same counter bug, which has since been fixed. Nine apparent integrity failures were caused by duplicate slash-prefixed aliases on `10.2.6.tape`; one separate incomplete file on `10.2.4.tape` remained. |
+| #23 | Targeted alias correction for `10.2.6.tape`: 32 canonical file identities, 15 legacy alias rows marked `REMOVED` (not deleted), zero integrity failures, and 27 verified text files reused unchanged. The two remaining unsupported files on that site are Markdown license files. |
+| #24 | Corrected full run: 84/84 sites checked, 2,631 unique canonical file identities, 0 new/changed/removed files, 1,076 verified text files reused, 940 binary skips, 419 inactive-file skips, 194 unsupported files, one persistent incomplete file, and 38 GREY sites. Status: PARTIAL. |
+| #25 | Unchanged full second run: the same 84 sites and 2,631 unique file identities; zero new, changed, or removed files and zero text downloads. The same one integrity failure and GREY/unsupported results remained. Status: PARTIAL. |
+| #28 | Targeted recheck of `1.2.245.tape`: two `application/gzip` `.gz` files were correctly reclassified as binary. It found 31 files, reused 23 verified text files, skipped six binary files, and left two `text/plain` `.txt` files unsupported. No file identities changed or downloaded. Status: PARTIAL. |
+| #30 | Targeted Phase 3 reread of `2.2.409.tape`: one site and one file processed; the existing verified homepage was reused, no content was downloaded, no fingerprints or file identities changed, and the homepage title was saved as the missing Site name. Status: COMPLETE. |
+
+Database verification after Scan #25 and targeted Scan #28 found 84 Site rows (63 active, 21 inactive), at least one File row for every site, 2,646 File rows including 15 retained/retired path-alias rows, and no duplicate active canonical file identities. The current snapshot has 2,631 non-removed file identities.
+
+### Path alias correction and remaining issue
+
+TapeKit's `normalizePath()` maps paths such as `/index.html` to `index.html`, but `info()` could read the literal slash-prefixed entry while `get()` resolved the canonical entry. On `10.2.6.tape`, the two entries had different sizes and fingerprints; comparing them caused false integrity errors. The scanner now canonicalizes and deduplicates manifest paths before reading, and marks the already-recorded slash-alias rows `REMOVED` without deleting history. Error and warning totals are no longer double-counted.
+
+### Targeted integrity diagnosis
+
+The remaining integrity failure is File row `#1737` for Site row `#15`:
+
+| Field | Verified value |
+|---|---|
+| Chain and site | X Layer, chain ID 196; `10.2.4.tape`; active, colour GREY |
+| Container | `0xc0b4900262d0bc13f2c67c0fc4cf92c04e0ab814` |
+| SiteRegistry | X Layer SiteRegistry proxy `0xd6efb7adcc9c83dc4924ad56f6a8e4e969b9adb6` |
+| Manifest path | `releases/r-bb49d8168acb-23e0bf10/vendor/docsify.min.js` |
+| On-chain / database type | `text/javascript; charset=utf-8` |
+| On-chain / database size | 96,000 bytes |
+| Declared fingerprint | `0x9123f808d3f6ad736b4a8f99944a611f87c5d4f9328030080a5c029ed5f450a5` |
+| On-chain chunk count | 4 |
+| TapeKit `handle.get()` result | `status: incomplete`, `verified: false`, 96,000 raw bytes |
+| Raw-byte SHA-256 | `0xac85a2f5f4d78627fe1b4da0b1169d0beaab3af9e2eefae64435da289c9ea125` |
+| Storage | No storage path, content hash or download timestamp; unverified bytes were not stored |
+| Scan evidence | #22, #24 and #25 record `Content verification failed: incomplete`; the File row remains `INCOMPLETE` |
+
+TapeKit defines its single-`read` limit as `96 * 1024 = 98,304` bytes. The file is 2,304 bytes below that boundary, so normal `get()` uses SiteRegistry `read`, not `readRange`. A direct strict-provider test at pinned block `0x48e883b` compared `fileInfo`, `read`, and four serial `readRange` calls, each requesting at most 24,000 bytes. All four ranges returned exactly 24,000 bytes; the assembled result was 96,000 bytes. `read` and `readRange` had the same raw SHA-256, `0xac85…9ea125`, and both disagreed with the declared fingerprint. TapeKit strict mode queried all four configured RPC providers (two unique operators; quorum two) and would reject a disagreement; these calls completed without a conflict. An additional range test at an earlier pinned block returned the same byte length and hash.
+
+The bytes were hashed as raw `Uint8Array` data before any text decoding or normalization. The direct read and range results agree, ruling out a TapeVerdict truncation, string conversion, or line-ending change. The evidence supports an on-chain content/fingerprint inconsistency: the SiteRegistry's returned bytes do not match its own `fileInfo` fingerprint. It does not establish whether the stored chunks or the declared hash were originally incorrect. No reader workaround or fingerprint change is appropriate. The file remains `INCOMPLETE`, unstored, and its site remains GREY.
+
+### Unsupported file classification
+
+Scan #25 had 194 unsupported entries. The table shows their exact declared MIME/extension groups and status after the targeted gzip correction. All 194 had File metadata recorded (type, size and fingerprint); no content was stored for these entries. Two `.gz` files are now recognized as binary, leaving 192 current unsupported entries.
+
+| Declared MIME | Extension | Current count | Type interpretation | Metadata and action |
+|---|---|---:|---|---|
+| `text/plain` | `.txt` | 93 | Known text; not one of the five required formats | All 93 have type, size and fingerprint; explicitly `SKIPPED_UNSUPPORTED` |
+| `text/markdown` | `.md` | 86 | Known text; Markdown is not a required format | All 86 have type, size and fingerprint; explicitly `SKIPPED_UNSUPPORTED` |
+| `text/plain` | `.md` | 6 | Known text; MIME/extension do not identify a required format | All six have type, size and fingerprint; explicitly `SKIPPED_UNSUPPORTED` |
+| `text/plain` | no extension | 3 | Known text; no required-format extension | All three have type, size and fingerprint; explicitly `SKIPPED_UNSUPPORTED` |
+| `text/plain` | `.lrc` | 3 | Known text; lyric format is not required | All three have type, size and fingerprint; explicitly `SKIPPED_UNSUPPORTED` |
+| `application/xml` | `.xml` | 1 | Known structured text; XML is not a required format | The entry has type, size and fingerprint; explicitly `SKIPPED_UNSUPPORTED` |
+| **Unsupported total** |  | **192** | **191 known plain/Markdown text entries and one known XML entry** | **Every row has the persisted reason `UNRECOGNIZED_FILE_TYPE`; none lacks an explicit disposition or is stored** |
+
+The separate two-file `.gz` / `application/gzip` group is recognized as binary and is included in the 942 current `SKIPPED_BINARY` rows, not in the 192 unsupported rows. Classifying all unsupported rows by both extension and MIME found zero `.html`/`.htm`, JavaScript, CSS, JSON/`.webmanifest`, or SVG/`image/svg+xml` required-format signals. In particular, SVG is treated as required text by the classifier; none is hidden in the unsupported set. Unknown contents have not been downloaded and are not claimed to be harmless.
+
+The remaining unsupported entries have declared text-like formats, but `.txt`, `.md`, `.lrc`, extensionless `text/plain`, and XML are not among Phase 3's five supported formats (HTML, JavaScript, CSS, JSON and SVG). Their content was not downloaded, so no claim is made that their bytes are harmless or that they cannot contain markup or code. They remain explicitly unsupported and keep affected sites in the "could not check" state. No unsupported entry's metadata identifies it as one of the five required formats. The gzip correction recognizes only the declared `.gz` / `application/gzip` binary combination; a conflicting required-text extension and gzip MIME remains unsupported rather than being silently skipped.
+
+Current File status counts across the 2,631 non-removed rows are 1,076 `UNCHANGED_VERIFIED`, 942 `SKIPPED_BINARY`, 192 `SKIPPED_UNSUPPORTED`, 419 `SKIPPED_INACTIVE`, one `INCOMPLETE`, and one `SKIPPED_TOO_LARGE`. No current row has a missing fingerprint. The 21 inactive sites remain inactive, with content retrieval skipped; their 419 file rows are not counted as successfully content-checked.
+
+### Metadata extraction audit
+
+The Site model has a `description` field. The reader parses the two JSON locations (`deweb.json` and `.well-known/deweb.json`) with `JSON.parse`; it does not execute HTML. Embedded `application/deweb+json` is parsed as JSON. Empty values are ignored, and Site fields are only updated when a non-empty parsed value or title exists, so missing values do not erase existing metadata. The homepage title is used when no usable name exists. The reader now chooses the declared TapeKit manifest fallback first, then `index.html`, then the first HTML file; a unit test covers a non-`index.html` fallback.
+
+The final stored-file audit found two valid `/deweb.json` files: `1.2.410.tape` supplied name, description and category; `2.2.333.tape` supplied category but no name or description. Every supplied field is present in its Site row; missing values were not fabricated or used to erase existing values. There were zero valid `.well-known/deweb.json` files, embedded metadata blocks, or malformed supported JSON metadata files. Eighty-two sites have no `/deweb.json` or `.well-known/deweb.json` file; there were no `deweb.yml` paths in the inventory.
+
+The original missing-name case was `2.2.409.tape` (Site #8). Scans #24/#25 predated the homepage-title fallback for a manifest with no usable declared fallback and did not persist a name; no targeted scanner run had followed that implementation correction. The current scanner selects the first HTML manifest path when the normalized declared fallback is absent and `index.html` is not present, and captures that selected homepage for metadata extraction. The targeted correction also passes the existing Site name into the reader so a fallback title cannot overwrite a non-empty name; valid metadata names continue to take precedence. Its missing-name outcome is recorded as a scan warning if neither a valid metadata name nor a verified homepage title is available.
+
+For `2.2.409.tape`, a fresh TapeKit resolution matched the saved chain-196 Site row and container. TapeKit returned an empty fallback value; after normalization `index.html` was not in the manifest, so the scanner's existing per-site resolution selected `v1/index.html`, the only HTML file. Its existing `UNCHANGED_VERIFIED` local content matched its stored size and declared fingerprint and contained the title `SafeRouter Receipt Desk`. Scan #30 reused the verified bytes without a content download and saved that title as `Site.name`. No metadata name was present, and the site's description, category, active state and GREY colour were not overwritten.
+
+After Scan #30, 60 Site rows have names and 24 remain null. A read-only audit resolved each remaining site's current TapeKit manifest and checked only available content that was already verified and stored. No remaining null-name site had a valid metadata name or usable title in its verified homepage:
+
+- 21 are inactive (`resolve` returned `unpaid`); their content was not assumed checked: `1.2.0.tape`, `5.2.101.tape`, `1.2.177.tape`, `4.2.204.tape`, `1.2.210.tape`, `1.2.231.tape`, `12.2.231.tape`, `1.2.247.tape`, `1.2.248.tape`, `2.2.260.tape`, `4.2.260.tape`, `42.2.287.tape`, `1.2.289.tape`, `1.2.304.tape`, `1.2.314.tape`, `1.2.319.tape`, `2400.2.323.tape`, `4889.2.323.tape`, `1.2.333.tape`, `1.2.338.tape`, and `1.2.345.tape`.
+- Active `1.2.217.tape` has a verified `index.html` but no usable title.
+- Active `1.2.260.tape` has no HTML homepage path in its current manifest.
+- Active `1.2.357.tape` has a 2,675,632-byte `index.html`, explicitly skipped by the 2 MiB limit; its content was not used to invent a name.
+
+Therefore remaining null names have documented inactivity, no-title, missing-homepage, or size-limit reasons; no other eligible verified homepage title was left unpersisted.
+
+### Database and stored-content audit
+
+The post-Scan #30 audit verified:
+
+- 84 X Layer Site rows remain; 63 active and 21 inactive. No site lacks File rows.
+- 2,646 total File rows consist of 2,631 current identities and the 15 retained `REMOVED` alias rows.
+- Every current File row has its Site relationship and non-empty path/type, a recorded size, and a fingerprint. There are no placeholder fingerprints and no missing-fingerprint statuses.
+- There are zero duplicate active exact paths and zero duplicate active canonical paths. Removed aliases are not current manifest entries.
+- 1,076 current verified files have storage paths. Including four verified, retained historical alias copies, 1,080 rows have storage paths.
+- The final audit reread all 1,080 stored files: each path exists, its byte length and local `contentSha256` match the record, and its SHA-256 matches the declared fingerprint. No stored row has a non-verified status; no non-verified row has a storage path.
+- The affected incomplete JavaScript file has no storage path. It was never marked verified.
+- Scan #30 updated existing Site #8 without creating a Site or File row. The site/file counts remained 84/2,646; the target retained File #72 and its original path, type, size, fingerprint, storage path, and verified content. Its name changed from `null` to `SafeRouter Receipt Desk`; active status, colour, description, category, and last-changed timestamp were preserved.
+- A canonicalized snapshot of every non-target Site and File row (including metadata, status, timestamps, and stored paths) had the same SHA-256 before and after the targeted run. No unrelated Site or File record changed.
+- Scan #30 records `scanType: FILE_READ`, one site found and checked, one file discovered and unchanged, zero files downloaded or changed, zero errors/warnings, and `COMPLETE`. Scan count increased from 29 to 30. Scans #24, #25, #28 and #29 retained their prior IDs, fields and detail/error hashes.
+- The current status reconciliation is exact: 1,497 files classify as required text (203 HTML, 868 JavaScript, 72 CSS, 325 JSON, 29 SVG); these comprise 1,076 verified, 419 inactive skips, one integrity-incomplete file, and one oversized file. Adding 942 binary and 192 unsupported entries gives all 2,631 current identities. There are zero current missing-fingerprint rows.
+- The only oversized file is `1.2.357.tape:index.html`, 2,675,632 bytes. The limit is 2,097,152 bytes (2 MiB), set by `maxTextFileBytes` in `config/settings.js` and recorded in Scans #24/#25. The File row remains present with its metadata, status `SKIPPED_TOO_LARGE`, explicit reason, no stored content, and a GREY site.
+
+Scans #24 and #25 were both PARTIAL, each with 84 sites processed, 2,631 file identities discovered, zero new/changed/removed files, zero text downloads, 1,076 verified files reused unchanged, 940 binary skips, 194 unsupported entries, one incomplete file, and 38 GREY sites. Both had zero failed retrieval calls, zero missing fingerprints, and one integrity failure. The second scan updated `lastSeen` on all 2,631 current File rows after Scan #25 began. Its 1,076 verified files remained present and passed the later filesystem hash audit. Metadata/info reads were performed; no content bytes were unnecessarily downloaded. Neither scan falsely marked a site changed.
+
+Scans #24 and #25 are preserved historical full-inventory observations from November 18–19, 2026. No new 84-site network scan was launched for the acceptance audit; Scan #30 updated only `2.2.409.tape`. The 84-site count describes the verified database snapshot, not an assertion that no chain changes have occurred since Scan #25.
+
+### Test coverage mapping
+
+Unit tests use mocked TapeKit/Prisma interfaces; there are no dedicated automated Phase 3 integration tests, and unit tests are not real blockchain tests. Live scanner runs combine database and X Layer behavior and are separately identified below.
+
+| Requirement | Automated unit coverage | Dedicated automated integration test | Live X Layer / database evidence |
+|---|---|---|---|
+| 1. `1.2.344.tape`, 15 files | No live-network unit test | None | Live Scan #18: 15 paths, 11 binary, four verified unchanged |
+| 2. `1.2.387.tape`, 3 files | No live-network unit test | None | Live Scan #19: three files downloaded and verified |
+| 3. HTML, JavaScript, CSS, JSON, SVG | Classification test includes all five, including SVG | None | Scanner stored verified text files; no claim that unit mocks are network tests |
+| 4. Binary/image/font/audio/video skipping | Classification test covers image, font, audio, video, TPK | None | Live inventory records binary skips; current count 942 |
+| 5. Unknown and conflicting types | Classification test covers both | None | Live inventory: unsupported types listed above; no duplicate canonical paths |
+| 6. Correct fingerprint | Valid raw-byte SHA test | None | 1,076 current stored files and four retained alias copies pass local/on-chain hash audit |
+| 7. Missing fingerprint | Unit helper tests zero/missing hash handling | None | No missing-fingerprint rows in the audited inventory |
+| 8. Incomplete retrieval | Unit result checks and retry-then-success test | None | Live `10.2.4.tape` file remains `INCOMPLETE` |
+| 9. Wrong fingerprint | Unit test rejects altered bytes | None | Live read and range hashes both fail the declared fingerprint |
+| 10. Retrieval error | Unit test isolates a thrown read error | None | Initial Scan #21 recorded 68 failed file retrievals; later retries removed transient retrieval failures |
+| 11. Valid/missing/malformed DeWEB metadata | Parser tests cover valid, malformed and empty values; fallback-only tests exercise absent DeWEB; HTML parsing does not execute scripts | None | Two valid JSON metadata files; zero embedded metadata, YAML paths, or real malformed metadata failures |
+| 12. Homepage title fallback | Unit tests cover `index.html`, declared manifest fallback, and missing-fallback `v1/index.html` | None | Scan #30 persisted `SafeRouter Receipt Desk` from the target's verified selected homepage; remaining 24 null names were reconciled by current status and verified content |
+| 13. New/unchanged/changed/removed files | Unit tests cover each state and retained removal history | None | Scans #24/#25 unchanged; Scan #23 retained 15 alias records as `REMOVED` |
+| 14. Missing local content recovery | Unit test deletes a local copy and checks retrieval | None | Filesystem audit verifies all existing stored verified copies |
+| 15. Size limit | Unit test verifies skip and GREY status | None | Full scans recorded one oversized text file |
+| 16. Inactive GREY handling | Unit test verifies no content read | None | Live Scan #20: `1.2.0.tape` inactive, metadata recorded, content skipped |
+| 17. Failure isolation | Unit test covers file and site failure isolation | None | Scan #21 continued across all 84 sites despite RPC failures |
+| 18. Second-run idempotency | Unit test checks no repeat download | None | Full scans #24/#25: identical counts, zero content downloads on second scan |
+| 19. Full 84-site inventory | No automated mock substitutes for network coverage | None | Live scans #24 and #25 each processed all 84 database sites |
+
+### Regression and build results
+
+- `npm run phase3:test`: 22/22 passed, including the no-declared-fallback `v1/index.html` title case, metadata-name precedence, preservation of existing names, empty-title rejection, and rejection of unverified homepage content.
+- `npm run phase1:test`: passed; it verified all five database tables and created/read a database test record.
+- `npm run phase2:test`: 6/6 passed.
+- `npx prisma validate`: passed. No schema change was required, so Prisma Client regeneration was not needed.
+- `node --check` passed for the modified Phase 3 scripts and libraries.
+- `npm run build`: passed.
+- The production build was not rerun for the targeted fallback correction because it changed only the standalone scanner, scanner tests, and documentation; no Next.js application or Prisma schema code changed. The previous Phase 3 audit's production build passed.
+
+### Final Phase 3 acceptance audit
+
+The original Phase 3 checklist has five items. All five are demonstrated by the current database, prior live scans, the targeted Scan #30, and tests.
+
+| Original checklist item | Result | Evidence |
+|---|---|---|
+| Every site has its files recorded | PASS | 84/84 sites have current file rows; 2,631 current identities, complete type/size/fingerprint metadata, no empty inventories or duplicate canonical paths; 15 removed aliases are preserved as `REMOVED` |
+| Text files downloaded, others skipped | PASS | 1,076 verified required-text files; binary and unsupported rows are explicitly skipped; inactive, oversized, and integrity-failing required-text cases are separately recorded, not represented as successful downloads. No required text type is hidden among unsupported entries |
+| Site info file read when present | PASS | Both valid `/deweb.json` files had their supplied fields persisted. Scan #30 used the target's verified per-site homepage path and saved its title; all remaining null-name rows were individually reconciled |
+| Second run downloads nothing when nothing changed | PASS | Scans #24/#25 each found 84 sites and 2,631 identities; both had zero new, changed, removed, or text-downloaded files and reused 1,076 verified text files. Metadata reads are not content downloads |
+| One GREY case handled without a crash | PASS | Scan #20 handled inactive `1.2.0.tape`; Scans #24/#25 continued with the incomplete integrity case; targeted GREY and inactive-site tests pass |
+
+The 96,000-byte `docsify.min.js` hash mismatch remains a TapeOut data-integrity anomaly, not a reason by itself to fail Phase 3: TapeVerdict records it as `INCOMPLETE`, stores no bytes, and keeps `10.2.4.tape` GREY. The 192 unsupported entries are explicitly classified, have complete metadata, and contain no required-format signals. Neither is the outstanding acceptance blocker.
+
+**Final recommendation: PHASE 3 COMPLETE.** The targeted homepage-title fallback is persisted and verified, and the remaining null names have documented reasons. The `docsify.min.js` fingerprint mismatch remains a TapeOut data-integrity anomaly; TapeVerdict correctly keeps the file `INCOMPLETE`, unstored and its site GREY. Phase 4 has not been started.
+
 ## Next
 
-Open `phase-04-danger-checks.md`.
+Phase 3 acceptance is complete. Phase 4 has not been started; proceed only under its separate task instructions. The TapeOut fingerprint anomaly remains documented and correctly handled as GREY/unverified.

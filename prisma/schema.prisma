@@ -25,6 +25,7 @@ model Site {
   chain        Int
   containerAddress String?
   name         String?
+  description  String?    @db.Text
   category     String?
   active       Boolean    @default(true)
   colour       SiteColour @default(GREY)
@@ -47,9 +48,16 @@ model File {
   siteId      Int
   path        String
   type        String
-  size        Int
-  fingerprint String
+  size        Int?
+  fingerprint String?
   lastSeen    DateTime @default(now())
+  storagePath String?
+  downloadStatus String @default("PENDING")
+  integrityStatus String?
+  contentSha256 String?
+  downloadedAt DateTime?
+  downloadError String? @db.Text
+  changeStatus String @default("NEW")
 
   site  Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
   signs Sign[]
@@ -82,6 +90,8 @@ model Scan {
   sitesAdded   Int       @default(0)
   sitesUpdated Int       @default(0)
   status       String    @default("COMPLETE")
+  scanType     String    @default("DISCOVERY")
+  details      Json?
   errors       Json?
 
   @@index([startedAt])
