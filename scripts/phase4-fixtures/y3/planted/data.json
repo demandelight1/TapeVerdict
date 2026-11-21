@@ -1,0 +1,5 @@
+{
+  "dataSource": {
+    "url": "https://api.example/chart.json"
+  }
+}

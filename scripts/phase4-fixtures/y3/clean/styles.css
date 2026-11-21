@@ -1,0 +1,3 @@
+/* https://docs.example/style */
+.local { background: url("./image.png"); }
+.inline { background: url(data:image/png;base64,AAAA); }
