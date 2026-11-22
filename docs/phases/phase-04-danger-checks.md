@@ -49,8 +49,8 @@ Build the checks that look for danger signs in a site's files, then turn the sig
 ## Step 1 evidence: Y3
 
 The shared registry in `lib/phase4-checks.js` contains R1, R2, R3, Y1, Y2, Y3,
-Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. Y3 and Y4 are
-implemented; the other seven checks remain unimplemented.
+Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. Y3, Y4 and Y6
+are implemented; the other six checks remain unimplemented.
 
 Y3 reads current stored HTML, JavaScript, CSS, JSON/webmanifest and SVG only
 when the File record is marked `DOWNLOADED_VERIFIED` or `UNCHANGED_VERIFIED`,
@@ -108,10 +108,42 @@ of unverified or corrupt content. `npm run phase4:test` passes all 16 tests,
 including the Y3 regression tests. No real sites or production database were
 scanned or changed.
 
-Y3 and Y4 are the only implemented checks so far. The clean fixture has no
-Y4 signs; it is not assigned a GREEN rating because colour aggregation has
-not been built. Y6 and all remaining checks, report facts, the colour rule and
-real-site runs remain unimplemented.
+## Step 3 evidence: Y6
+
+`lib/phase4-y6.js` implements static Y6 detection for hidden frames and
+forced redirects. It identifies meaningful `iframe` and `frame` sources with
+zero dimensions, hidden or collapsed inline CSS, opacity zero, and frames
+placed off-screen. It also checks embedded CSS and verified linked CSS for
+conservative class, ID and element selectors. `meta http-equiv="refresh"`
+findings require a valid HTTP(S) or relative destination and do not include
+credentials or query strings. JavaScript analysis detects top-level
+assignments and startup/load handlers, load and DOMContentLoaded listeners,
+startup timers and inline `onload` redirects. It excludes ordinary links,
+click-handler navigation, unused functions, comments, documentation strings,
+`about:blank` frames and invalid redirect targets.
+
+Y6 uses `lib/phase4-verified-files.js` and the existing transactional Sign
+replacement path. Main HTML, JavaScript and SVG files, plus verified linked CSS,
+are only read after stored bytes pass the file verification checks. Repeated
+processing replaces only Y6 findings for the affected File and preserves Y3,
+Y4 and unrelated signs. Evidence is bounded and includes file, source location,
+connection or redirect kind and a destination when useful. Detection never
+executes scripts or opens a frame or socket.
+
+Synthetic fixtures are in `scripts/phase4-fixtures/y6/planted/` and
+`scripts/phase4-fixtures/y6/clean/`. The planted fixture covers hidden and
+off-screen frames, embedded and linked CSS hiding, meta refresh, inline onload,
+load and startup redirect patterns. The clean fixture has visible frames,
+ordinary external links, local resources, documentation/comments, click
+handlers, unused functions, a JavaScript meta-refresh target and normal CSS.
+`npm run phase4:test` passes all 23 tests, including Y3 and Y4 regressions,
+Y6 planted/clean behavior, persistence/idempotency and unverified stored
+content. No real sites, database records or colours were changed.
+
+Y3, Y4 and Y6 are the only implemented checks so far. Their clean fixtures
+are not assigned a GREEN rating because colour aggregation has not been
+built. Y1, Y2, R1, Y5, R2 and R3 remain unimplemented, and report facts,
+the colour rule and real-site runs remain unimplemented.
 
 ### Decisions to make before colour/report implementation
 

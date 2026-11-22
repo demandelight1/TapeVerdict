@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+  <head>
+    <link rel="stylesheet" href="styles.css">
+    <style>
+      .inline-hidden { visibility: hidden; }
+    </style>
+    <meta http-equiv="refresh" content="4; url=https://redirect.example/next?session=omit">
+  </head>
+  <body onload="window.location.replace('https://onload.example/welcome?token=omit')">
+    <iframe src="https://frames.example/zero?key=omit" width="0" height="300"></iframe>
+    <iframe class="inline-hidden" src="/embedded/private"></iframe>
+    <iframe id="linked-hidden" src="https://frames.example/linked"></iframe>
+    <iframe class="offscreen-frame" src="/embedded/offscreen"></iframe>
+    <section class="frame-shell">
+      <iframe class="nested-hidden" src="/embedded/nested"></iframe>
+    </section>
+    <iframe class="nested-frame" src="/embedded/not-hidden"></iframe>
+    <script>
+      window.addEventListener("load", () => {
+        location.href = "/startup";
+      });
+      setTimeout(function () {
+        window.open("https://popup.example/continue");
+      }, 20);
+      function unusedRedirect() {
+        location.href = "https://unused.example/redirect";
+      }
+      button.addEventListener("click", () => location.assign("https://clicked.example/"));
+      const markup = "<iframe hidden src='https://docs.example/not-real'></iframe>";
+    </script>
+  </body>
+</html>

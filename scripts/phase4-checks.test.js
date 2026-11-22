@@ -6,6 +6,7 @@ import test from "node:test";
 import { DANGER_CHECKS, detectY3 } from "../lib/phase4-checks.js";
 import { scanVerifiedSiteFilesForY3 } from "../lib/phase4-y3.js";
 import { detectY4, scanVerifiedSiteFilesForY4 } from "../lib/phase4-y4.js";
+import { detectY6, scanVerifiedSiteFilesForY6 } from "../lib/phase4-y6.js";
 import { expectedStoragePath, sha256 } from "../lib/phase3-files.js";
 import { xlayerSettings } from "../config/settings.js";
 
@@ -49,7 +50,7 @@ function memoryPrisma(initialSigns = []) {
   };
 }
 
-test("registers every Phase 4 check with only Y3 implemented and exact reasons", () => {
+test("registers every Phase 4 check with Y3, Y4, and Y6 implemented and exact reasons", () => {
   const expectedReasons = [
     ["This site asks for your secret recovery phrase or private key. No honest site needs this.", "此网站要求输入助记词或私钥。任何正规网站都不会这样做。"],
     ["This site hides its code on purpose, and that hidden code uses your wallet.", "此网站含有刻意混淆的代码，并且会调用钱包。"],
@@ -65,9 +66,11 @@ test("registers every Phase 4 check with only Y3 implemented and exact reasons",
     "R1", "R2", "R3", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6",
   ]);
   assert.deepEqual(DANGER_CHECKS.map(({ reasonEn, reasonZh }) => [reasonEn, reasonZh]), expectedReasons);
-  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["Y3", "Y4"]);
+  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["Y3", "Y4", "Y6"]);
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y3").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y4").level, "YELLOW");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y6").level, "YELLOW");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y6").level, "YELLOW");
 });
 
 test("planted fixture finds external resources and data requests with file-specific evidence", async () => {
@@ -494,4 +497,119 @@ test("clean Y4 fixture and unverified or corrupt content create no Y4 signs", as
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
+});
+
+test("Y6 planted fixture detects hidden frames and automatic redirects", async () => {
+  const html = await loadFixture("planted/index.html", "y6");
+  const css = await loadFixture("planted/styles.css", "y6");
+  const findings = await detectY6({ filePath: "planted/index.html", content: html,
+    readVerifiedFile: async (targetPath) => targetPath === "planted/styles.css" ? css : null });
+  assert.ok(findings.some((finding) => finding.evidence.startsWith("Hidden iframe") && finding.evidence.includes("width=0")));
+  assert.ok(findings.some((finding) => /visibility:hidden|display:none|off-screen/.test(finding.evidence)));
+  assert.ok(findings.some((finding) => finding.evidence.includes("opacity:0")));
+  assert.ok(!findings.some((finding) => finding.evidence.includes("/embedded/not-hidden")));
+  assert.ok(findings.some((finding) => finding.evidence.startsWith("Meta refresh")));
+  assert.ok(findings.some((finding) => /location\.replace|location\.href|window\.open/.test(finding.evidence)));
+  assert.ok(findings.every((finding) => finding.checkId === "Y6" && finding.level === "YELLOW" && finding.line > 0 && finding.column > 0 && finding.evidence.length <= 360));
+  assert.doesNotMatch(findings.map((finding) => finding.evidence).join(" "), /session=omit|token=omit/);
+});
+
+test("Y6 clean fixture ignores visible frames, comments, click navigation, and unsafe refresh", async () => {
+  const html = await loadFixture("clean/index.html", "y6");
+  const css = await loadFixture("clean/styles.css", "y6");
+  const findings = await detectY6({ filePath: "clean/index.html", content: html,
+    readVerifiedFile: async (targetPath) => targetPath === "clean/styles.css" ? css : null });
+  assert.deepEqual(findings, []);
+});
+
+test("Y6 recognizes startup redirects but excludes unused and click-triggered navigation", async () => {
+  const cases = [
+    ["top-level", 'location.href = "https://redirect.example/path";', 1],
+    ["load", 'window.addEventListener("load", () => location.assign("/loaded"));', 1],
+    ["DOMContentLoaded", 'document.addEventListener("DOMContentLoaded", function () { window.location.replace("/ready"); });', 1],
+    ["timer", 'setTimeout(() => window.open("https://popup.example/"), 10);', 1],
+    ["iife", '(() => { location.href = "/immediate"; })();', 1],
+    ["unused", 'function go(){ location.href = "/unused"; }', 0],
+    ["click", 'button.addEventListener("click", () => location.href = "/clicked");', 0],
+  ];
+  for (const [label, content, expectedCount] of cases) {
+    const findings = await detectY6({ filePath: `${label}.js`, content });
+    assert.equal(findings.length, expectedCount, label);
+  }
+});
+
+test("Y6 ignores comments, documentation strings, ordinary links, and malformed content", async () => {
+  const content = '<!-- <iframe hidden src="https://comment.example"></iframe> -->'
+    + '<script>const text = "location.href = /docs/; <iframe hidden src=\\"https://docs.example\\">";</script>';
+  assert.deepEqual(await detectY6({ filePath: "markup.html", content }), []);
+  assert.deepEqual(await detectY6({ filePath: "ordinary.js", content: 'fetch("https://api.example/"); const link="https://links.example/";' }), []);
+  assert.equal((await detectY6({
+    filePath: "commented-listener.js",
+    content: '// .addEventListener("click"\nlocation.href = "/automatic";',
+  })).length, 1);
+  await assert.doesNotReject(async () => detectY6({ filePath: "broken.html", content: '<iframe src="x"><meta http-equiv=refresh content="0; url="' }));
+  await assert.doesNotReject(async () => detectY6({ filePath: "broken.js", content: "location.href = ; setTimeout(() => {" }));
+});
+
+test("Y6 inline onload and meta refresh create useful findings", async () => {
+  const content = '<body onload="window.location.replace(\'/started\')"><meta http-equiv="refresh" content="3; url=https://next.example/path?token=omit">';
+  const findings = await detectY6({ filePath: "inline.html", content });
+  assert.equal(findings.length, 2);
+  assert.ok(findings.some((finding) => finding.evidence.startsWith("Meta refresh") && finding.evidence.includes("https://next.example/path")));
+  assert.ok(findings.some((finding) => finding.evidence.includes("location.replace") && !finding.evidence.includes("token=omit")));
+});
+
+test("Y6 signs persist by Site and File and replace prior Y6 findings on repeat scans", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-y6-"));
+  try {
+    const html = await loadFixture("planted/index.html", "y6");
+    const css = await loadFixture("planted/styles.css", "y6");
+    const htmlPath = expectedStoragePath(7, "index.html");
+    const cssPath = expectedStoragePath(7, "styles.css");
+    await mkdir(path.dirname(path.resolve(projectRoot, htmlPath)), { recursive: true });
+    await mkdir(path.dirname(path.resolve(projectRoot, cssPath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, htmlPath), bytes(html));
+    await writeFile(path.resolve(projectRoot, cssPath), bytes(css));
+    const htmlHash = sha256(bytes(html));
+    const cssHash = sha256(bytes(css));
+    const siteRecord = { id: 7, address: "1.2.344.tape", files: [
+      { id: 70, siteId: 7, path: "index.html", type: "text/html", size: bytes(html).length, fingerprint: htmlHash, storagePath: htmlPath, contentSha256: htmlHash, integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW" },
+      { id: 71, siteId: 7, path: "styles.css", type: "text/css", size: bytes(css).length, fingerprint: cssHash, storagePath: cssPath, contentSha256: cssHash, integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW" },
+    ]};
+    const db = memoryPrisma([
+      { siteId: 99, fileId: 999, checkId: "Y6", level: "YELLOW", shortEvidence: "unrelated" },
+      { siteId: 7, fileId: 70, checkId: "Y4", level: "YELLOW", shortEvidence: "other check" },
+      { siteId: 7, fileId: 70, checkId: "Y6", level: "YELLOW", shortEvidence: "old finding" },
+    ]);
+    const options = { siteRecord, prisma: db, projectRoot };
+    const first = await scanVerifiedSiteFilesForY6(options);
+    const firstSigns = db.signs.filter((sign) => sign.siteId === 7 && sign.fileId === 70 && sign.checkId === "Y6");
+    assert.ok(first.findings.length > 0);
+    assert.equal(firstSigns.length, first.findings.length);
+    assert.ok(firstSigns.every((sign) => sign.shortEvidence.startsWith("index.html:") && sign.checkId === "Y6"));
+    const saved = firstSigns.map((sign) => sign.shortEvidence).sort();
+    const second = await scanVerifiedSiteFilesForY6(options);
+    const secondSigns = db.signs.filter((sign) => sign.siteId === 7 && sign.fileId === 70 && sign.checkId === "Y6");
+    assert.equal(second.findings.length, first.findings.length);
+    assert.deepEqual(secondSigns.map((sign) => sign.shortEvidence).sort(), saved);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 99).length, 1);
+    assert.equal(db.signs.filter((sign) => sign.checkId === "Y4").length, 1);
+
+    const unverified = await scanVerifiedSiteFilesForY6({ siteRecord: { id: 8, address: "1.2.345.tape", files: [{ ...siteRecord.files[0], id: 80, siteId: 8, downloadStatus: "INCOMPLETE" }] }, prisma: db, projectRoot });
+    assert.equal(unverified.files[0].skipped, "NOT_VERIFIED");
+    const corruptPath = expectedStoragePath(8, "index.html");
+    await mkdir(path.dirname(path.resolve(projectRoot, corruptPath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, corruptPath), bytes(html));
+    const corrupt = await scanVerifiedSiteFilesForY6({ siteRecord: { id: 8, address: "1.2.345.tape", files: [{ ...siteRecord.files[0], id: 80, siteId: 8, path: "index.html", storagePath: corruptPath, contentSha256: `0x${"0".repeat(64)}` }] }, prisma: db, projectRoot });
+    assert.equal(corrupt.files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("Y6 remains distinct from Y3 and Y4", async () => {
+  const content = 'new WebSocket("wss://socket.example/"); fetch("https://api.example/data"); location.href = "/redirect";';
+  assert.equal((await detectY6({ filePath: "mixed.js", content })).length, 1);
+  assert.equal(detectY3({ filePath: "mixed.js", content }).length, 1);
+  assert.equal(detectY4({ filePath: "mixed.js", content }).length, 1);
 });

@@ -1,0 +1,16 @@
+#linked-hidden {
+  display: none;
+}
+
+.offscreen-frame {
+  position: absolute;
+  left: -1200px;
+}
+
+.frame-shell > iframe.nested-hidden {
+  opacity: 0;
+}
+
+.unrelated-shell iframe.nested-frame {
+  display: none;
+}

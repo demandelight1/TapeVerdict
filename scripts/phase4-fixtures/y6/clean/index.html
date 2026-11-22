@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+  <head>
+    <link rel="stylesheet" href="styles.css">
+    <meta http-equiv="refresh" content="0; url=javascript:alert(1)">
+  </head>
+  <body>
+    <a href="https://ordinary.example/">Ordinary link</a>
+    <iframe src="https://visible.example/embed" width="640" height="480"></iframe>
+    <iframe src="about:blank"></iframe>
+    <script>
+      // Redirects and hidden frames are discussed here: location.href = "/docs";
+      const docs = "RTCPeerConnection and <iframe hidden src='https://docs.example'></iframe>";
+      function unusedRedirect() {
+        window.location.href = "https://unused.example/";
+      }
+      button.addEventListener("click", () => window.open("https://clicked.example/"));
+      element.onclick = () => { location.assign("/clicked"); };
+      fetch("https://api.example/data");
+    </script>
+  </body>
+</html>

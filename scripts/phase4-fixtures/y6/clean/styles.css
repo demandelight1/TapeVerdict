@@ -1,0 +1,8 @@
+.visible-frame {
+  width: 640px;
+  height: 480px;
+}
+
+.not-present iframe {
+  display: none;
+}
