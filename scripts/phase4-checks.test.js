@@ -7,6 +7,7 @@ import { DANGER_CHECKS, detectY3 } from "../lib/phase4-checks.js";
 import { scanVerifiedSiteFilesForY3 } from "../lib/phase4-y3.js";
 import { detectY4, scanVerifiedSiteFilesForY4 } from "../lib/phase4-y4.js";
 import { detectY6, scanVerifiedSiteFilesForY6 } from "../lib/phase4-y6.js";
+import { detectY1, scanVerifiedSiteFilesForY1 } from "../lib/phase4-y1.js";
 import { expectedStoragePath, sha256 } from "../lib/phase3-files.js";
 import { xlayerSettings } from "../config/settings.js";
 
@@ -50,7 +51,7 @@ function memoryPrisma(initialSigns = []) {
   };
 }
 
-test("registers every Phase 4 check with Y3, Y4, and Y6 implemented and exact reasons", () => {
+test("registers every Phase 4 check with Y1, Y3, Y4, and Y6 implemented and exact reasons", () => {
   const expectedReasons = [
     ["This site asks for your secret recovery phrase or private key. No honest site needs this.", "此网站要求输入助记词或私钥。任何正规网站都不会这样做。"],
     ["This site hides its code on purpose, and that hidden code uses your wallet.", "此网站含有刻意混淆的代码，并且会调用钱包。"],
@@ -66,7 +67,10 @@ test("registers every Phase 4 check with Y3, Y4, and Y6 implemented and exact re
     "R1", "R2", "R3", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6",
   ]);
   assert.deepEqual(DANGER_CHECKS.map(({ reasonEn, reasonZh }) => [reasonEn, reasonZh]), expectedReasons);
-  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["Y3", "Y4", "Y6"]);
+  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["Y1", "Y3", "Y4", "Y6"]);
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y1").level, "YELLOW");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y1").reasonEn, "This site can ask for permission to spend unlimited tokens or all of your NFTs.");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y1").reasonZh, "此网站会请求无限额度的代币授权或全部 NFT 的授权。");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y3").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y4").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y6").level, "YELLOW");
@@ -612,4 +616,194 @@ test("Y6 remains distinct from Y3 and Y4", async () => {
   assert.equal((await detectY6({ filePath: "mixed.js", content })).length, 1);
   assert.equal(detectY3({ filePath: "mixed.js", content }).length, 1);
   assert.equal(detectY4({ filePath: "mixed.js", content }).length, 1);
+});
+
+test("Y1 detects maximum ERC-20 approvals and all-NFT approvals", () => {
+  const content = [
+    "token.approve(spender, MaxUint256);",
+    "token.approve(spender, maxUint256);",
+    "token.approve(spender, ethers.MaxUint256);",
+    "token.approve(spender, 2n ** 256n - 1n);",
+    "token.approve(spender, 2 ** 256 - 1);",
+    "token.approve(spender, 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff);",
+    'token.approve(spender, "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");',
+    "token.approve(spender, 115792089237316195423570985008687907853269984665640564039457584007913129639935n);",
+    'token.approve(spender, "115792089237316195423570985008687907853269984665640564039457584007913129639935");',
+    "token.increaseAllowance(spender, MaxUint256);",
+    "nft.setApprovalForAll(operator, true);",
+    'walletClient.writeContract({ functionName: "approve", args: [spender, MaxUint256] });',
+    "token.approve(spender, MAX_ALLOWANCE);",
+    "const MAX_ALLOWANCE = ethers.MaxUint256;",
+  ].join("\n");
+  const findings = detectY1({ filePath: "approvals.js", content });
+  assert.equal(findings.length, 13);
+  assert.equal(findings.filter((finding) => finding.evidence.includes("maximum uint256 allowance")).length, 12);
+  assert.ok(findings.some((finding) => finding.evidence.includes("increaseAllowance")));
+  assert.ok(findings.some((finding) => finding.evidence.includes("setApprovalForAll")));
+  assert.ok(findings.every((finding) =>
+    finding.checkId === "Y1" && finding.level === "YELLOW" &&
+    finding.filePath === "approvals.js" && finding.line > 0 && finding.column > 0 &&
+    finding.evidence.length <= 280,
+  ));
+});
+
+test("Y1 excludes finite approvals, per-token NFT approvals, unrelated maxima, comments, and strings", () => {
+  const content = [
+    "token.approve(spender, 1000000000000000000000000n);",
+    "token.increaseAllowance(spender, 5000n);",
+    "nft.setApprovalForAll(operator, false);",
+    "nft.approve(operator, MaxUint256);",
+    "nft.approve(operator, 42n);",
+    "function setApprovalForAll(operator, approved) { return approved; }",
+    "const unrelatedMath = 2n ** 256n - 1n;",
+    '// token.approve(spender, MaxUint256);',
+    '/* nft.setApprovalForAll(operator, true); */',
+    'const guide = "Permit2 and MaxUint256 are documented here";',
+    'const unused = "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";',
+    'const connected = await provider.request({ method: "eth_requestAccounts" });',
+  ].join("\n");
+  assert.deepEqual(detectY1({ filePath: "ordinary.js", content }), []);
+});
+
+test("Y1 supports contract write metadata, transaction calls, and minified code", () => {
+  const cases = [
+    ['client.writeContract({ functionName: "approve", args: [spender, ethers.MaxUint256] });', 1],
+    ['contract.sendTransaction({ functionName: "increaseAllowance", args: [spender, MaxUint256] });', 1],
+    ['wallet.writeContract({ functionName: "setApprovalForAll", args: [operator, true] });', 1],
+    ['provider.request({method:"eth_sendTransaction",params:[{functionName:"approve",args:[spender,MaxUint256]}]});', 1],
+    ['contract.sendTransaction({data:encodeFunctionData({functionName:"approve",args:[spender,MaxUint256]})});', 1],
+    ['token.methods.approve(spender, 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff).send({from: owner});', 1],
+    ['const min=()=>token.approve(spender,MaxUint256);', 1],
+    ['const x=token.approve(spender,1n);const y=token.transfer(spender,MaxUint256);', 0],
+  ];
+  for (const [content, count] of cases) {
+    assert.equal(detectY1({ filePath: "minified.js", content }).length, count, content);
+  }
+  assert.doesNotThrow(() => detectY1({
+    filePath: "broken.js",
+    content: 'token.approve(spender, MaxUint256; wallet.writeContract({functionName:"approve",args:[',
+  }));
+});
+
+test("Y1 treats Permit signing as permission requests and recognizes Permit2 uint160 maxima", () => {
+  const content = `
+    signer._signTypedData(domain, { Permit: [{ name: "value", type: "uint256" }] }, { value: MaxUint256 });
+    wallet.signTypedData({ primaryType: "Permit", types: { Permit: [] }, message: { value: 500n } });
+    const permitPayload = { primaryType: "Permit", types: { Permit: [] }, message: { value: 500n } };
+    wallet.signTypedData(permitPayload);
+    provider.request({ method: "eth_signTypedData_v4", params: [account, {
+      domain: { name: "Permit2" },
+      types: { PermitSingle: [], PermitDetails: [{ name: "amount", type: "uint160" }] },
+      primaryType: "PermitSingle",
+      message: { details: { amount: MaxUint160 } },
+    }] });
+    provider.request({ method: "eth_signTypedData_v4", params: [account, '{"types":{"PermitBatch":[]},"primaryType":"PermitBatch","message":{}}'] });
+    wallet.signTypedData({ message: { note: "Permit" } });
+    const docs = "Permit2";
+    // signer.signTypedData({primaryType: "Permit"});
+  `;
+  const findings = detectY1({ filePath: "permits.js", content });
+  assert.equal(findings.length, 5);
+  assert.ok(findings.some((finding) => finding.evidence.includes("Permit typed-data wallet permission request with maximum uint256 allowance")));
+  assert.ok(findings.some((finding) => finding.evidence.includes("Permit typed-data wallet permission request")));
+  assert.ok(findings.some((finding) => finding.evidence.includes("Permit2 typed-data wallet permission request with maximum uint160 allowance")));
+  assert.ok(findings.some((finding) => finding.evidence.includes("Permit2 typed-data wallet permission request")));
+  assert.deepEqual(detectY1({
+    filePath: "permit-docs.js",
+    content: 'const docs = "Permit Permit2"; // eth_signTypedData_v4 Permit',
+  }), []);
+});
+
+test("Y1 planted and clean fixtures use the detector and verified Sign pipeline", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-y1-"));
+  try {
+    const buildSite = async (siteId, fixture, fileIds) => {
+      const fileNames = ["index.html", fixture === "planted" ? "approvals.js" : "ordinary.js"];
+      const files = [];
+      for (let index = 0; index < fileNames.length; index += 1) {
+        const filePath = fileNames[index];
+        const content = await loadFixture(`${fixture}/${filePath}`, "y1");
+        const storagePath = expectedStoragePath(siteId, filePath);
+        const absolutePath = path.resolve(projectRoot, storagePath);
+        await mkdir(path.dirname(absolutePath), { recursive: true });
+        await writeFile(absolutePath, bytes(content));
+        const fingerprint = sha256(bytes(content));
+        files.push({
+          id: fileIds[index], siteId, path: filePath,
+          type: filePath.endsWith(".html") ? "text/html" : "application/javascript",
+          size: bytes(content).length, fingerprint, storagePath, contentSha256: fingerprint,
+          integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW",
+        });
+      }
+      return { id: siteId, address: `${siteId}.2.344.tape`, files };
+    };
+
+    const plantedSite = await buildSite(41, "planted", [410, 411]);
+    const cleanSite = await buildSite(42, "clean", [420, 421]);
+    const db = memoryPrisma([
+      { siteId: 99, fileId: 999, checkId: "Y1", level: "YELLOW", shortEvidence: "unrelated" },
+      { siteId: 41, fileId: 411, checkId: "Y3", level: "YELLOW", shortEvidence: "different check" },
+      { siteId: 41, fileId: 411, checkId: "Y1", level: "YELLOW", shortEvidence: "old result" },
+    ]);
+    const options = { prisma: db, projectRoot };
+    const planted = await scanVerifiedSiteFilesForY1({ ...options, siteRecord: plantedSite });
+    assert.ok(planted.findings.length >= 10);
+    const plantedSigns = db.signs.filter((sign) => sign.siteId === 41 && sign.checkId === "Y1");
+    assert.equal(plantedSigns.length, planted.findings.length);
+    assert.ok(plantedSigns.every((sign) =>
+      sign.fileId === 411 && sign.level === "YELLOW" &&
+      sign.shortEvidence.startsWith("approvals.js:") && sign.shortEvidence.length < 340,
+    ));
+    const savedEvidence = plantedSigns.map((sign) => sign.shortEvidence).sort();
+    const repeated = await scanVerifiedSiteFilesForY1({ ...options, siteRecord: plantedSite });
+    const repeatedSigns = db.signs.filter((sign) => sign.siteId === 41 && sign.checkId === "Y1");
+    assert.equal(repeated.findings.length, planted.findings.length);
+    assert.deepEqual(repeatedSigns.map((sign) => sign.shortEvidence).sort(), savedEvidence);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 99).length, 1);
+    assert.equal(db.signs.filter((sign) => sign.checkId === "Y3").length, 1);
+
+    const clean = await scanVerifiedSiteFilesForY1({ ...options, siteRecord: cleanSite });
+    assert.deepEqual(clean.findings, []);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 42 && sign.checkId === "Y1").length, 0);
+
+    const unverified = await scanVerifiedSiteFilesForY1({
+      ...options,
+      siteRecord: { ...plantedSite, id: 43, files: [{ ...plantedSite.files[1], id: 430, siteId: 43, downloadStatus: "INCOMPLETE" }] },
+    });
+    assert.equal(unverified.files[0].skipped, "NOT_VERIFIED");
+    const corruptPath = expectedStoragePath(44, "approvals.js");
+    await mkdir(path.dirname(path.resolve(projectRoot, corruptPath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, corruptPath), bytes(await loadFixture("planted/approvals.js", "y1")));
+    const corrupt = await scanVerifiedSiteFilesForY1({
+      ...options,
+      siteRecord: {
+        ...plantedSite,
+        id: 44,
+        files: [{
+          ...plantedSite.files[1],
+          id: 440,
+          siteId: 44,
+          storagePath: corruptPath,
+          contentSha256: `0x${"0".repeat(64)}`,
+        }],
+      },
+    });
+    assert.equal(corrupt.files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal(db.signs.some((sign) => sign.siteId === 43 || sign.siteId === 44), false);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("Y1 remains distinct from Y3, Y4, and Y6", async () => {
+  const source = [
+    "token.approve(spender, MaxUint256);",
+    'fetch("https://api.example/data");',
+    'new WebSocket("wss://socket.example");',
+    'location.href = "/redirect";',
+  ].join("\n");
+  assert.equal(detectY1({ filePath: "mixed.js", content: source }).length, 1);
+  assert.equal(detectY3({ filePath: "mixed.js", content: source }).length, 1);
+  assert.equal(detectY4({ filePath: "mixed.js", content: source }).length, 1);
+  assert.equal((await detectY6({ filePath: "mixed.js", content: source })).length, 1);
 });

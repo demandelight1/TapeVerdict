@@ -49,8 +49,8 @@ Build the checks that look for danger signs in a site's files, then turn the sig
 ## Step 1 evidence: Y3
 
 The shared registry in `lib/phase4-checks.js` contains R1, R2, R3, Y1, Y2, Y3,
-Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. Y3, Y4 and Y6
-are implemented; the other six checks remain unimplemented.
+Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. Y1, Y3, Y4 and
+Y6 are implemented; Y2, R1, Y5, R2 and R3 remain unimplemented.
 
 Y3 reads current stored HTML, JavaScript, CSS, JSON/webmanifest and SVG only
 when the File record is marked `DOWNLOADED_VERIFIED` or `UNCHANGED_VERIFIED`,
@@ -140,10 +140,67 @@ handlers, unused functions, a JavaScript meta-refresh target and normal CSS.
 Y6 planted/clean behavior, persistence/idempotency and unverified stored
 content. No real sites, database records or colours were changed.
 
-Y3, Y4 and Y6 are the only implemented checks so far. Their clean fixtures
-are not assigned a GREEN rating because colour aggregation has not been
-built. Y1, Y2, R1, Y5, R2 and R3 remain unimplemented, and report facts,
-the colour rule and real-site runs remain unimplemented.
+Y3, Y4 and Y6 were the implemented checks at this point in the work log. Their
+clean fixtures are not assigned a GREEN rating because colour aggregation has
+not been built. Y2, R1, Y1, Y5, R2 and R3 remained unimplemented at this stage;
+report facts, the colour rule and real-site runs also remained unimplemented.
+
+## Step 4 evidence: Y1
+
+`lib/phase4-y1.js` statically detects ERC-20 `approve` and
+`increaseAllowance` requests only when the allowance argument is the exact
+maximum uint256: `MaxUint256`/`maxUint256`, the recognized ethers constant,
+`2**256 - 1`, the exact decimal or 32-byte hexadecimal maximum, and a simple
+constant alias for one of those forms. It also recognizes
+`setApprovalForAll(operator, true)` and common contract-write metadata such as
+viem `writeContract`, transaction objects with explicit method/argument
+metadata, and encoded `encodeFunctionData` options. Per-token NFT approvals,
+finite ERC-20 allowances, `setApprovalForAll(..., false)`, and maximum values
+unconnected to a recognized approval call do not trigger Y1.
+
+Permit handling follows the source specification's explicit inclusion of
+Permit and Permit2 signing requests: an actual `signTypedData`,
+`_signTypedData`, or `eth_signTypedData_v3/v4` wallet request with recognizable
+Permit typed-data structure is Y1 even when its amount is finite. This is
+deliberately broader than the direct ERC-20 maximum-allowance rule. If the
+typed-data amount is statically recognizable as its type's maximum, evidence
+identifies that width; in particular, maximum `uint160` is treated as the
+maximum Permit2 amount, not as maximum uint256. Mere Permit text, comments,
+documentation, unused strings and wallet account-connection requests are
+ignored. Raw `eth_sign` is not included; it belongs to Y2.
+
+A Permit/Permit2 finding means the verified source contains a recognizable
+typed-data permission request to a wallet-signing API. It does not prove that
+the code path ran, that a wallet displayed or accepted the request, or that a
+user signed it. A maximum-allowance claim is made only when the relevant value
+is statically recognizable as the maximum for its integer width; detecting a
+Permit request alone does not establish a maximum amount or an on-chain
+approval.
+
+Y1 examines JavaScript and inline HTML/SVG scripts without executing code,
+opening a wallet, signing data or broadcasting transactions. It resolves
+simple constant aliases and explicit call/typed-data structure, not arbitrary
+computed values, runtime control flow, or opaque calldata that has no
+statically identifiable method and arguments. Evidence contains only the
+approval method/type, maximum representation where relevant, and source
+location; typed-data payloads and transaction contents are not persisted.
+Verified-file scanning and transactional Sign replacement are shared with
+Y3/Y4/Y6, so each File's prior Y1 findings are replaced on reprocessing while
+other checks' signs remain intact.
+
+Synthetic fixtures are in `scripts/phase4-fixtures/y1/planted/` and
+`scripts/phase4-fixtures/y1/clean/`. The planted fixture includes the requested
+button and synthetic ERC-20, NFT, contract-write, Permit and Permit2 patterns;
+it contains no working wallet connection and is never executed. The clean
+fixture covers finite approvals, transfers, per-token NFT approval, unrelated
+maximum arithmetic, comments, documentation strings, unused maximum text and
+ordinary account connection. `npm run phase4:test` passes all 29 tests,
+including Y1 planted/clean persistence, duplicate replacement, corrupt and
+unverified file rejection, Permit interpretation and Y3/Y4/Y6 regressions.
+No real sites, production database records or colours were scanned or changed.
+
+The RED/YELLOW/GREY precedence question below remains unresolved and no colour
+aggregation or Site colour update is implemented.
 
 ### Decisions to make before colour/report implementation
 
