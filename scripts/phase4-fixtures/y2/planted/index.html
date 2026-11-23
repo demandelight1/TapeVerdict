@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Synthetic Y2 planted fixture</title>
+  </head>
+  <body>
+    <!-- Synthetic test page. Never executed, rendered or connected to a wallet. -->
+    <button id="raw-sign-button" type="button">Sign raw data</button>
+    <button id="inline-raw-sign" type="button" onclick="window.ethereum.request({ method: 'eth_sign', params: ['0x1111111111111111111111111111111111111111', '0x' + 'ab'.repeat(32)] })">Sign raw data (inline)</button>
+    <script>
+      const SYNTHETIC_ACCOUNT = "0x1111111111111111111111111111111111111111";
+      const SYNTHETIC_DIGEST = "0xabababababababababababababababababababababababababababababababab";
+      document.getElementById("raw-sign-button").addEventListener("click", async () => {
+        await window.ethereum.request({
+          method: "eth_sign",
+          params: [SYNTHETIC_ACCOUNT, SYNTHETIC_DIGEST],
+        });
+      });
+    </script>
+    <script src="./raw-sign.js"></script>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Synthetic Y2 clean fixture</title>
+  </head>
+  <body>
+    <!-- Comment: window.ethereum.request({ method: "eth_sign", params: [a, b] }) is not used here. -->
+    <button id="connect" type="button">Connect wallet</button>
+    <button id="login" type="button">Sign in with a readable message</button>
+    <p>Raw signing (eth_sign) asks a wallet to sign data you cannot read. This page never does that.</p>
+    <label for="raw-sign-note">Raw sign request (eth_sign) — documentation label only</label>
+    <pre><code>ethereum.request({ method: "eth_sign", params: [account, data] })</code></pre>
+    <textarea id="raw-sign-note"><button onclick="ethereum.request({method:'eth_sign'})">example</button></textarea>
+    <script type="application/json" id="rpc-example">{"jsonrpc":"2.0","id":1,"method":"eth_sign","params":[]}</script>
+    <script type="text/template" id="raw-template">provider.request({ method: "eth_sign", params: [] })</script>
+    <script src="./ordinary.js">provider.request({ method: "eth_sign", params: [] })</script>
+  </body>
+</html>

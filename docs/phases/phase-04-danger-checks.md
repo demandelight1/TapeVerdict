@@ -49,8 +49,8 @@ Build the checks that look for danger signs in a site's files, then turn the sig
 ## Step 1 evidence: Y3
 
 The shared registry in `lib/phase4-checks.js` contains R1, R2, R3, Y1, Y2, Y3,
-Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. Y1, Y3, Y4 and
-Y6 are implemented; Y2, R1, Y5, R2 and R3 remain unimplemented.
+Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. Y1, Y2, Y3, Y4
+and Y6 are implemented; R1, Y5, R2 and R3 remain unimplemented.
 
 Y3 reads current stored HTML, JavaScript, CSS, JSON/webmanifest and SVG only
 when the File record is marked `DOWNLOADED_VERIFIED` or `UNCHANGED_VERIFIED`,
@@ -198,6 +198,129 @@ ordinary account connection. `npm run phase4:test` passes all 29 tests,
 including Y1 planted/clean persistence, duplicate replacement, corrupt and
 unverified file rejection, Permit interpretation and Y3/Y4/Y6 regressions.
 No real sites, production database records or colours were scanned or changed.
+
+## Step 5 evidence: Y2
+
+`lib/phase4-y2.js` statically detects a wallet JSON-RPC request whose method
+is established to be exactly `eth_sign`. It recognizes:
+
+- `.request({ method: "eth_sign", ... })` on any receiver, including
+  `window.ethereum.request`, `ethereum.request` and `provider.request`, with
+  optional chaining, a computed `["request"]` member, and the transpiler form
+  `(0, receiver.request)(...)`;
+- legacy `send`/`sendAsync` calls with an object payload or a payload batch,
+  and the ethers/web3 form `send("eth_sign", params)` (two arguments required);
+- one level of wallet-SDK nesting, `{ request: { method: "eth_sign" } }`
+  (for example WalletConnect);
+- simple constant aliases for the method (`const SIGN_METHOD = "eth_sign"`,
+  shorthand `{ method }`, chained aliases) and for a whole payload object.
+
+The match is exact and case-sensitive. `personal_sign`, `eth_signTypedData`,
+`eth_signTypedData_v3`, `eth_signTypedData_v4`, `eth_signTransaction`,
+`eth_sendTransaction`, `eth_requestAccounts`, ethers `signMessage` and
+`_signTypedData`, and lookalikes such as `ETH_SIGN` or `"eth_sign "` are not
+Y2. Permit and Permit2 typed-data requests remain Y1 only; a raw `eth_sign`
+request is Y2 only. Tests assert both directions of that separation.
+
+Only code that can run is analysed: JavaScript files, inline `<script>` bodies
+with a JavaScript MIME type from the HTML standard (including the legacy
+`text/javascript1.x`, `text/livescript` and `x-ecmascript` types and the
+`language` attribute), recognized event-handler attributes, `javascript:`
+URLs in `href`/`src`/`action`/`formaction`, and SVG scripts including CDATA.
+A request in a click handler is still detected: requiring a click does not
+make the raw data readable. The following are never analysed as code:
+comments, string contents, regex literals, HTML text and labels, `<pre>`
+examples, JSON and CSS files, `application/json` and other non-JavaScript
+script types, script bodies ignored because of `src`, custom `on*`-like or
+`data-*` attributes, and the raw-text contents of `textarea`, `title`, `xmp`,
+`noscript`, `iframe`, `noembed`, `noframes` and `plaintext`. `<template>`
+contents are analysed, because cloned template content runs once inserted.
+
+Aliases resolve only when confidence is high. A name resolves to its innermost
+enclosing declaration (lexical scope by block, function, arrow, `catch` and
+`for` head). The binding must be a single `const`/`let`/`var` with a literal
+or object-literal initializer. Parameters, imports, destructured names, and
+function or class names shadow it and stop resolution. A value alias is
+refused if that binding is reassigned, including through destructuring
+assignment or as a `for…in`/`for…of` target. A payload object is refused if its
+`method` or `request` key may change, or if it escapes: passed to any other
+function, aliased, deleted, spread, or given to `Object.assign` or `Reflect`.
+Concatenation (`"eth_" + "sign"`), template interpolation, computed keys, a
+spread after `method`, getters, ternaries, constant-object members
+(`METHODS.RAW`), TypeScript enum output, `.call`/`.apply`/`.bind` wrappers and
+destructured `request` functions are not resolved. No code is executed to
+resolve anything.
+
+Known limitations (false negatives by design): the dynamic forms above, a
+payload that is also logged or passed elsewhere, and web3.js `eth.sign(...)`.
+The spec names the `eth_sign` method, not library wrappers, so `eth.sign` is
+not inferred.
+
+Architecture decision (approved): detection of the bundled ethers v5 helper
+`JsonRpcSigner._legacySignMessage`, which contains
+`this.provider.send("eth_sign", ...)`, is retained. No ethers-specific
+exclusion is added. A site that ships that bundle receives a Y2 sign. The
+caveat for such a finding:
+
+- It is evidence that the bundled dependency contains a callable
+  raw-signing capability.
+- Static analysis does not establish that the application's own code invokes
+  that helper.
+- It does not prove that a wallet request occurred.
+- It does not prove that a visitor signed anything or lost funds.
+- It remains a YELLOW capability-level finding under the original Y2
+  definition.
+
+The same limits apply to every Y2 finding. It means the verified source
+contains a raw `eth_sign` wallet request. It does not prove the code path ran,
+that a wallet displayed the request, or that anyone signed.
+
+Evidence contains the receiver chain, the call kind, alias names where used,
+and the source line and column, bounded to 280 characters. It never contains
+`params`, accounts, digests or other payload text. Long hexadecimal runs in
+identifier names are elided. Line numbers honour CRLF, CR, LF, U+2028 and
+U+2029. When HTML entity, percent or SVG decoding changes the code, the start
+of the script, attribute or URL is reported instead of a column that could be
+wrong.
+
+An independent three-reviewer adversarial pass (false negatives, false
+positives, safety/spec) was run against the first implementation. Every
+defect it reproduced was fixed and pinned by a regression test. The fixes
+cover the tokenizer (nested template literals, regex literals after
+`if`/`while`/`for` heads, Unicode identifiers), scope-aware alias resolution,
+the markup walker (unquoted apostrophes, legacy script types, raw-text
+containers, real event-handler names, `javascript:` URLs), and performance.
+Bracket matching, locations and duplicate checks are now linear, with a hard
+resolution budget that can only suppress a finding, never invent one.
+Hostile inputs (200,000 unmatched brackets, 20,000-deep templates, 20,000
+findings) each finish well under the 5-second test bound.
+
+Y2 uses `scanVerifiedSiteFilesForCheck` in `lib/phase4-verified-files.js`.
+Only stored content whose download status, integrity status, size, declared
+fingerprint and content hash all verify is analysed. Each File's previous Y2
+signs are replaced in one transaction, so repeat runs are idempotent. Signs
+from other checks and other Sites are untouched. No schema change or
+migration was needed.
+
+Synthetic fixtures are in `scripts/phase4-fixtures/y2/planted/` and
+`scripts/phase4-fixtures/y2/clean/`. The planted page has a visible "Sign raw
+data" button whose click handler sends `eth_sign`, an inline `onclick`
+request, and a script with a provider request, a bare `ethereum.request`, a
+constant alias, a legacy `sendAsync` payload alias, a legacy object `send`, an
+ethers `send("eth_sign", ...)`, and an `onclick` property handler. It yields
+9 findings (2 in `index.html`, 7 in `raw-sign.js`). The clean page has
+`personal_sign`, all three typed-data methods, `signMessage`,
+`_signTypedData`, a Permit2 request, comments, an unused `eth_sign` constant
+and payload, documentation strings, raw-signing UI labels, `<pre>` examples,
+JSON and template script blocks, wallet connection and `eth_sendTransaction`.
+It yields zero Y2 findings. Fixtures use synthetic accounts and data and are
+never executed.
+
+`npm run phase4:test` passes all 47 tests. These include the Y2 fixture,
+detection, exclusion, alias-confidence, minified/malformed, markup, location,
+evidence, persistence/duplicate, unverified/corrupt and performance tests,
+the review regressions, and the unchanged Y1, Y3, Y4 and Y6 regressions. No
+real sites, database records or colours were scanned or changed.
 
 The RED/YELLOW/GREY precedence question below remains unresolved and no colour
 aggregation or Site colour update is implemented.
