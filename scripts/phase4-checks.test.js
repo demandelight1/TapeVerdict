@@ -10,7 +10,8 @@ import { detectY6, scanVerifiedSiteFilesForY6 } from "../lib/phase4-y6.js";
 import { detectY1, scanVerifiedSiteFilesForY1 } from "../lib/phase4-y1.js";
 import { detectY2, scanVerifiedSiteFilesForY2 } from "../lib/phase4-y2.js";
 import { detectR1, scanVerifiedSiteFilesForR1 } from "../lib/phase4-r1.js";
-import { analyzeScrambledCode, detectY5, scanVerifiedSiteFilesForY5, Y5_THRESHOLDS } from "../lib/phase4-y5.js";
+import { analyzeScrambledCode, detectY5, scanVerifiedSiteFilesForY5, scrambledCodeEvidence, Y5_THRESHOLDS } from "../lib/phase4-y5.js";
+import { detectR2, scanVerifiedSiteFilesForR2 } from "../lib/phase4-r2.js";
 import { expectedStoragePath, sha256 } from "../lib/phase3-files.js";
 import { xlayerSettings } from "../config/settings.js";
 
@@ -54,7 +55,7 @@ function memoryPrisma(initialSigns = []) {
   };
 }
 
-test("registers every Phase 4 check with R1, Y1, Y2, Y3, Y4, Y5, and Y6 implemented and exact reasons", () => {
+test("registers every Phase 4 check with R1, R2, Y1, Y2, Y3, Y4, Y5, and Y6 implemented and exact reasons", () => {
   const expectedReasons = [
     ["This site asks for your secret recovery phrase or private key. No honest site needs this.", "此网站要求输入助记词或私钥。任何正规网站都不会这样做。"],
     ["This site hides its code on purpose, and that hidden code uses your wallet.", "此网站含有刻意混淆的代码，并且会调用钱包。"],
@@ -70,7 +71,10 @@ test("registers every Phase 4 check with R1, Y1, Y2, Y3, Y4, Y5, and Y6 implemen
     "R1", "R2", "R3", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6",
   ]);
   assert.deepEqual(DANGER_CHECKS.map(({ reasonEn, reasonZh }) => [reasonEn, reasonZh]), expectedReasons);
-  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["R1", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6"]);
+  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["R1", "R2", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6"]);
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").level, "RED");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").reasonEn, "This site hides its code on purpose, and that hidden code uses your wallet.");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").reasonZh, "此网站含有刻意混淆的代码，并且会调用钱包。");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y5").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y5").reasonEn, "This site hides some of its code on purpose.");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y5").reasonZh, "此网站含有刻意混淆的代码。");
@@ -80,7 +84,7 @@ test("registers every Phase 4 check with R1, Y1, Y2, Y3, Y4, Y5, and Y6 implemen
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").reasonEn, "This site can ask your wallet to sign data you cannot read.");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").reasonZh, "此网站会请求钱包签署无法读懂的原始数据。");
-  for (const id of ["R2", "R3"]) assert.equal(DANGER_CHECKS.find((check) => check.id === id).implemented, false, id);
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R3").implemented, false);
   assert.deepEqual(DANGER_CHECKS.map(({ id, level }) => [id, level]), [
     ["R1", "RED"], ["R2", "RED"], ["R3", "RED"], ["Y1", "YELLOW"], ["Y2", "YELLOW"],
     ["Y3", "YELLOW"], ["Y4", "YELLOW"], ["Y5", "YELLOW"], ["Y6", "YELLOW"],
@@ -1860,7 +1864,11 @@ test("Y5 defers to the future R2 check when the same file shows wallet use", asy
     assert.ok(analysis.hasWalletUse, name);
     assert.ok(analysis.walletUse.some((use) => use.kind === kind && use.line > 0 && use.column > 0), name);
   }
-  assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").implemented, false);
+  // R2 is now implemented and raises the RED sign for exactly these files.
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").implemented, true);
+  for (const [name] of cases) {
+    assert.ok(detectR2({ filePath: name, content: await loadFixture(name, "y5") }).length >= 1, `R2 for ${name}`);
+  }
   const walletOnly = 'const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });';
   assert.equal(y5Count(walletOnly), 0);
   assert.equal(analyzeScrambledCode({ filePath: "w.js", content: walletOnly }).established, false);
@@ -2152,5 +2160,324 @@ test("Y5 remains distinct from R1, Y1, Y2, Y3, Y4, and Y6", async () => {
   assert.equal((await detectY6({ filePath: "mixed.js", content })).length, 1);
   for (const [check, name] of [["y1", "planted/approvals.js"], ["y2", "planted/raw-sign.js"], ["y3", "planted/client.js"], ["y4", "planted/connections.js"], ["r1", "planted/r1.js"]]) {
     assert.deepEqual(detectY5({ filePath: name, content: await loadFixture(name, check) }), [], `${check}/${name}`);
+  }
+});
+
+const r2Base64 = (text) => Buffer.from(text, "utf8").toString("base64");
+const r2Run = `eval(atob("${r2Base64('console.log("synthetic R2 fixture: harmless decoded text");')}"));`;
+const r2Count = (content, filePath = "app.js") => detectR2({ filePath, content }).length;
+const r2Y5Count = (content, filePath = "app.js") => detectY5({ filePath, content }).length;
+
+test("R2 planted fixtures raise one RED sign each with both clues, and suppress Y5", async () => {
+  const expectations = [
+    ["planted/request-accounts.js", "Scrambled code: atob output passed to eval", "eth_requestAccounts request (line 4, column 37)", [2, 1]],
+    ["planted/window-ethereum.js", "Scrambled code: atob output passed to eval", "window.ethereum (line 3, column 25)", [2, 1]],
+    ["planted/send-transaction.js", "Scrambled code: atob output passed to eval", "eth_sendTransaction request (line 4, column 37)", [2, 1]],
+    ["planted/signing.js", "Scrambled code: atob output passed to new Function", "signing call .signMessage() (line 4, column 17)", [2, 5]],
+    ["planted/library.js", "Scrambled code: atob output passed to eval", "wallet library ethers (line 2, column 33)", [3, 1]],
+    ["planted/fromcharcode.js", "Scrambled code: String.fromCharCode built from 21 literal character codes", "eth_requestAccounts request (line 3, column 28)", [2, 14]],
+    ["planted/obfuscator.js", "Scrambled code signature: 6 distinct _0x-style identifiers; 40 escaped ASCII characters in strings", "window.ethereum (line 8, column 8)", [2, 5]],
+    ["planted/index.html", "Scrambled code: atob output passed to eval", "window.ethereum (line 14, column 16)", [12, 7]],
+  ];
+  for (const [name, obfuscation, wallet, [line, column]] of expectations) {
+    const content = await loadFixture(name, "r2");
+    const findings = detectR2({ filePath: name, content });
+    assert.equal(findings.length, 1, name);
+    const [finding] = findings;
+    assert.equal(finding.checkId, "R2");
+    assert.equal(finding.level, "RED");
+    assert.deepEqual([finding.line, finding.column], [line, column], name);
+    assert.ok(finding.evidence.startsWith(obfuscation), finding.evidence);
+    assert.ok(finding.evidence.includes(`; same file uses the wallet: ${wallet}`), finding.evidence);
+    assert.ok(finding.evidence.endsWith(`at line ${line}, column ${column}`), finding.evidence);
+    assert.ok(finding.evidence.length <= 300);
+    assert.deepEqual(detectY5({ filePath: name, content }), [], `Y5 suppressed for ${name}`);
+  }
+});
+
+test("R2 result matrix: Y5-only, wallet-only, separate-file, and clean fixtures", async () => {
+  const cases = [
+    ["y5-only/decode-run.js", 0, 1],
+    ["y5-only/obfuscator.js", 0, 1],
+    ["y5-only/fromcharcode.js", 0, 1],
+    ["y5-only/bare-rpc-string.js", 0, 1],
+    ["wallet-only/window-ethereum.js", 0, 0],
+    ["wallet-only/request-accounts.js", 0, 0],
+    ["wallet-only/send-transaction.js", 0, 0],
+    ["wallet-only/signing.js", 0, 0],
+    ["wallet-only/library.js", 0, 0],
+    ["separate/obfuscated.js", 0, 1],
+    ["separate/wallet.js", 0, 0],
+    ["separate/index.html", 0, 0],
+    ["clean/minified-wallet.min.js", 0, 0],
+    ["clean/docs.html", 0, 0],
+    ["clean/ordinary.js", 0, 0],
+    ["clean/library.html", 0, 0],
+  ];
+  for (const [name, r2, y5] of cases) {
+    const content = await loadFixture(name, "r2");
+    assert.equal(detectR2({ filePath: name, content }).length, r2, `R2 ${name}`);
+    assert.equal(detectY5({ filePath: name, content }).length, y5, `Y5 ${name}`);
+  }
+  const walletOnly = await loadFixture("wallet-only/library.js", "r2");
+  assert.ok(analyzeScrambledCode({ filePath: "wallet-only/library.js", content: walletOnly }).hasWalletUse);
+  const docs = await loadFixture("clean/docs.html", "r2");
+  const docsAnalysis = analyzeScrambledCode({ filePath: "clean/docs.html", content: docs });
+  assert.equal(docsAnalysis.hasWalletUse, false, "docs, comments, strings and an unrelated ethereum object are not wallet use");
+  assert.equal(docsAnalysis.established, false);
+});
+
+test("R2 wallet evidence requires real wallet code, not comments, strings, or names", () => {
+  const notWallet = [
+    ["comment", `${r2Run}\n// window.ethereum.request({ method: "eth_requestAccounts" })`],
+    ["block comment", `${r2Run}\n/* signer.signMessage("x"); import "ethers"; */`],
+    ["bare RPC string", `${r2Run}\nconst m = "eth_requestAccounts";`],
+    ["RPC string in an array", `${r2Run}\nconst list = ["eth_requestAccounts", "eth_sendTransaction"];`],
+    ["documentation string", `${r2Run}\nconst doc = 'Call window.ethereum.request({ method: "eth_requestAccounts" })';`],
+    ["template documentation", `${r2Run}\nconst doc = \`window.ethereum.request()\`;`],
+    ["connect wallet text", `${r2Run}\nconst heading = "Connect your wallet";`],
+    ["unrelated ethereum object", `${r2Run}\nconst ethereum = { price: 1 }; ethereum.price += 1;`],
+    ["wallet-named variable", `${r2Run}\nconst walletBalance = 1; const myWallet = { name: "x" };`],
+    ["RPC name as another key", `${r2Run}\nconst labels = { title: "eth_requestAccounts" };`],
+  ];
+  for (const [label, content] of notWallet) {
+    assert.equal(r2Count(content), 0, `R2 ${label}`);
+    assert.equal(r2Y5Count(content), 1, `Y5 ${label}`);
+  }
+  const wallet = [
+    ["method property", `${r2Run}\nprovider.request({ method: "eth_requestAccounts" });`],
+    ["quoted method key", `${r2Run}\nprovider.request({ "method": "eth_sendTransaction", params: [] });`],
+    ["ethers send", `${r2Run}\nprovider.send("eth_requestAccounts", []);`],
+    ["legacy sendAsync", `${r2Run}\nprovider.sendAsync("eth_accounts", cb);`],
+    ["window.ethereum", `${r2Run}\nconst p = window.ethereum;`],
+    ["computed window ethereum", `${r2Run}\nconst p = window["ethereum"];`],
+    ["bare ethereum provider", `${r2Run}\nethereum.on("accountsChanged", cb);`],
+    ["signTypedData", `${r2Run}\nsigner.signTypedData(domain, types, value);`],
+    ["require wallet library", `${r2Run}\nconst { ethers } = require("ethers");`],
+    ["dynamic import", `${r2Run}\nconst lib = await import("@walletconnect/ethereum-provider");`],
+    ["new Web3", `${r2Run}\nconst web3 = new Web3(provider);`],
+    ["createWalletClient", `${r2Run}\nconst client = createWalletClient({ transport });`],
+  ];
+  for (const [label, content] of wallet) {
+    assert.equal(r2Count(content), 1, `R2 ${label}`);
+    assert.equal(r2Y5Count(content), 0, `Y5 ${label}`);
+  }
+});
+
+test("R2 reuses the Y5 analysis and never broadens its obfuscation rules", () => {
+  const notObfuscated = [
+    ["minified wallet code", '!function(){var e=window.ethereum;e.request({method:"eth_requestAccounts"});var t=Function("return this")()}();'],
+    ["harmless eval with wallet", 'eval("2 + 2"); window.ethereum.request({ method: "eth_requestAccounts" });'],
+    ["computed eval alone with wallet", "function calc(x) { return eval(x); } const p = window.ethereum;"],
+    ["short fromCharCode with wallet", "String.fromCharCode(72, 105); const p = window.ethereum;"],
+    ["single _0x name with wallet", "var _0x1a2b = 1; const p = window.ethereum;"],
+    ["4 _0x names + escapes with wallet", `${Array.from({ length: 4 }, (_, i) => `var _0x${(0xa10 + i).toString(16)}=${i};`).join("")}var s="${"\\x61".repeat(40)}"; const p = window.ethereum;`],
+    ["long base64 data with wallet", `var asset = "${r2Base64("synthetic asset bytes ".repeat(60))}"; const p = window.ethereum;`],
+  ];
+  for (const [label, content] of notObfuscated) {
+    assert.equal(r2Count(content), 0, label);
+    assert.equal(analyzeScrambledCode({ filePath: "app.js", content }).established, false, label);
+  }
+  const content = `${r2Run}\nvar hidden = String.fromCharCode(${Array.from({ length: 20 }, () => 97).join(",")});\nconst p = window.ethereum;`;
+  const analysis = analyzeScrambledCode({ filePath: "app.js", content });
+  const findings = detectR2({ filePath: "app.js", content });
+  assert.deepEqual(findings.map(({ line, column }) => [line, column]), scrambledCodeEvidence(analysis).map(({ clue }) => [clue.line, clue.column]));
+  assert.equal(findings.length, 2);
+});
+
+test("R2 evidence is bounded and never contains the encoded payload", () => {
+  const encoded = r2Base64('console.log("synthetic payload text");'.repeat(40));
+  const content = `eval(atob("${encoded}"));\nwindow.ethereum.request({ method: "eth_requestAccounts" });`;
+  const [finding] = detectR2({ filePath: "payload.js", content });
+  assert.ok(finding.evidence.length <= 300);
+  assert.ok(!finding.evidence.includes(encoded.slice(0, 24)));
+  const signature = `${Array.from({ length: 40 }, (_, i) => `var _0x${(0xa10 + i).toString(16)}=${i};`).join("")}var s="${"\\x61".repeat(60)}";var b="${"Ab1".repeat(200)}";function f(c){return eval(c)}\nwindow.ethereum.request({ method: "eth_requestAccounts" });`;
+  const [long] = detectR2({ filePath: "sig.js", content: signature });
+  assert.ok(long.evidence.length <= 300);
+  assert.match(long.evidence, /same file uses the wallet: window\.ethereum \(line 2, column 8\) at line 1, column \d+$/);
+});
+
+test("R2 signs persist per Site and File, replace duplicates, and never combine files or sites", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-r2-"));
+  try {
+    const store = async (siteId, fileId, filePath, content) => {
+      const storagePath = expectedStoragePath(siteId, filePath);
+      const absolutePath = path.resolve(projectRoot, storagePath);
+      await mkdir(path.dirname(absolutePath), { recursive: true });
+      await writeFile(absolutePath, bytes(content));
+      const fingerprint = sha256(bytes(content));
+      return {
+        id: fileId, siteId, path: filePath, type: filePath.endsWith(".html") ? "text/html" : "application/javascript",
+        size: bytes(content).length, fingerprint, storagePath, contentSha256: fingerprint,
+        integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW",
+      };
+    };
+    const fixture = (name) => loadFixture(name, "r2");
+    const plantedSite = {
+      id: 81, address: "81.2.344.tape",
+      files: [
+        await store(81, 810, "index.html", await fixture("planted/index.html")),
+        await store(81, 811, "request-accounts.js", await fixture("planted/request-accounts.js")),
+        await store(81, 812, "decode-run.js", await fixture("y5-only/decode-run.js")),
+        await store(81, 813, "wallet.js", await fixture("wallet-only/window-ethereum.js")),
+      ],
+    };
+    const db = memoryPrisma([
+      { siteId: 99, fileId: 999, checkId: "R2", level: "RED", shortEvidence: "unrelated site" },
+      { siteId: 81, fileId: 811, checkId: "Y3", level: "YELLOW", shortEvidence: "different check" },
+      { siteId: 81, fileId: 811, checkId: "R2", level: "RED", shortEvidence: "stale R2 result" },
+    ]);
+    const options = { siteRecord: plantedSite, prisma: db, projectRoot };
+    const first = await scanVerifiedSiteFilesForR2(options);
+    assert.equal(first.filesScanned, 4);
+    await scanVerifiedSiteFilesForY5(options);
+    const signs = (checkId) => db.signs.filter((sign) => sign.siteId === 81 && sign.checkId === checkId);
+    assert.deepEqual(signs("R2").map((sign) => sign.fileId).sort(), [810, 811]);
+    assert.deepEqual(signs("Y5").map((sign) => sign.fileId), [812]);
+    for (const sign of signs("R2")) {
+      assert.equal(sign.level, "RED");
+      assert.ok(sign.shortEvidence.startsWith(sign.fileId === 810 ? "index.html:" : "request-accounts.js:"), sign.shortEvidence);
+      assert.match(sign.shortEvidence, /; same file uses the wallet: /);
+    }
+    assert.ok(!signs("R2").some((sign) => sign.shortEvidence === "stale R2 result"));
+    const r2Files = new Set(signs("R2").map((sign) => sign.fileId));
+    assert.ok(signs("Y5").every((sign) => !r2Files.has(sign.fileId)), "no file has both Y5 and R2");
+    const saved = signs("R2").map((sign) => sign.shortEvidence).sort();
+    await scanVerifiedSiteFilesForR2(options);
+    assert.deepEqual(signs("R2").map((sign) => sign.shortEvidence).sort(), saved);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 99).length, 1);
+    assert.equal(db.signs.filter((sign) => sign.checkId === "Y3").length, 1);
+
+    const separateSite = {
+      id: 82, address: "82.2.344.tape",
+      files: [
+        await store(82, 820, "index.html", await fixture("separate/index.html")),
+        await store(82, 821, "obfuscated.js", await fixture("separate/obfuscated.js")),
+        await store(82, 822, "wallet.js", await fixture("separate/wallet.js")),
+      ],
+    };
+    const separate = await scanVerifiedSiteFilesForR2({ siteRecord: separateSite, prisma: db, projectRoot });
+    assert.equal(separate.filesScanned, 3);
+    assert.deepEqual(separate.findings, []);
+    await scanVerifiedSiteFilesForY5({ siteRecord: separateSite, prisma: db, projectRoot });
+    assert.deepEqual(db.signs.filter((sign) => sign.siteId === 82).map((sign) => [sign.fileId, sign.checkId]), [[821, "Y5"]]);
+
+    const siteA = { id: 83, address: "83.2.344.tape", files: [await store(83, 830, "obfuscated.js", await fixture("separate/obfuscated.js"))] };
+    const siteB = { id: 84, address: "84.2.344.tape", files: [await store(84, 840, "wallet.js", await fixture("separate/wallet.js"))] };
+    assert.deepEqual((await scanVerifiedSiteFilesForR2({ siteRecord: siteA, prisma: db, projectRoot })).findings, []);
+    assert.deepEqual((await scanVerifiedSiteFilesForR2({ siteRecord: siteB, prisma: db, projectRoot })).findings, []);
+    assert.equal(db.signs.filter((sign) => [83, 84].includes(sign.siteId) && sign.checkId === "R2").length, 0);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("R2 rejects unverified, incomplete, removed, corrupt, and edited stored content", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-r2-unverified-"));
+  try {
+    const content = await loadFixture("planted/request-accounts.js", "r2");
+    const storagePath = expectedStoragePath(85, "request-accounts.js");
+    await mkdir(path.dirname(path.resolve(projectRoot, storagePath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, storagePath), bytes(content));
+    const fingerprint = sha256(bytes(content));
+    const baseFile = {
+      id: 850, siteId: 85, path: "request-accounts.js", type: "application/javascript", size: bytes(content).length,
+      fingerprint, storagePath, contentSha256: fingerprint,
+      integrityStatus: "VERIFIED", downloadStatus: "UNCHANGED_VERIFIED", changeStatus: "UNCHANGED",
+    };
+    const db = memoryPrisma();
+    const scan = (file) => scanVerifiedSiteFilesForR2({ siteRecord: { id: 85, address: "85.2.344.tape", files: [file] }, prisma: db, projectRoot });
+    assert.equal((await scan({ ...baseFile, integrityStatus: "FAILED" })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, downloadStatus: "INCOMPLETE" })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, storagePath: null })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, changeStatus: "REMOVED" })).files.length, 0);
+    assert.equal((await scan({ ...baseFile, contentSha256: `0x${"0".repeat(64)}` })).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal((await scan({ ...baseFile, size: baseFile.size + 1 })).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    await writeFile(path.resolve(projectRoot, storagePath), bytes(`${content}\n// edited after verification`));
+    assert.equal((await scan(baseFile)).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal(db.signs.length, 0);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("R2 remains distinct from the other implemented checks", async () => {
+  for (const [check, name] of [
+    ["y1", "planted/approvals.js"], ["y2", "planted/raw-sign.js"], ["y3", "planted/client.js"],
+    ["y4", "planted/connections.js"], ["r1", "planted/r1.js"], ["y5", "planted/payload.js"],
+  ]) {
+    assert.deepEqual(detectR2({ filePath: name, content: await loadFixture(name, check) }), [], `${check}/${name}`);
+  }
+  assert.throws(() => detectR2({ filePath: 1, content: "" }), TypeError);
+  for (const content of ["eval(", "eval(atob(", "window.ethereum.request({method:", '"unterminated']) {
+    assert.doesNotThrow(() => detectR2({ filePath: "broken.js", content }));
+  }
+});
+
+test("R2 RPC wallet evidence requires a real provider request, not an arbitrary method object", () => {
+  const hasWallet = (content) => analyzeScrambledCode({ filePath: "rpc.js", content }).hasWalletUse;
+  const notWallet = [
+    ["unused request object", 'const req = { method: "eth_requestAccounts" };'],
+    ["documentation/config object", 'const docs = { examples: [{ method: "eth_sendTransaction", params: [] }] };'],
+    ["fetch options object", 'fetch("/rpc", { method: "eth_requestAccounts", body: "{}" });'],
+    ["axios request config", 'axios.request({ method: "eth_requestAccounts", url: "/rpc" });'],
+    ["HTTP config with url", 'client.request({ url: "/rpc", method: "eth_sendTransaction" });'],
+    ["jQuery ajax-like call", '$.send({ method: "eth_requestAccounts" });'],
+    ["method nested inside params", 'provider.request({ params: [{ method: "eth_sendTransaction" }] });'],
+    ["object that is not the first argument", 'provider.request(options, { method: "eth_requestAccounts" });'],
+    ["bare string", 'const m = "eth_requestAccounts";'],
+    ["string request form", 'provider.request("eth_requestAccounts");'],
+    ["single-argument send", 'socket.send("eth_requestAccounts");'],
+    ["comment", '// window.ethereum.request({ method: "eth_requestAccounts" })\nconst x = 1;'],
+    ["documentation string", "const doc = 'provider.request({ method: \"eth_sendTransaction\" })';"],
+  ];
+  for (const [label, content] of notWallet) assert.equal(hasWallet(content), false, label);
+  const wallet = [
+    ["window.ethereum.request", 'window.ethereum.request({ method: "eth_requestAccounts" });'],
+    ["provider.request", 'provider.request({ method: "eth_requestAccounts" });'],
+    ["optional provider call", 'provider?.request({ method: "eth_requestAccounts" });'],
+    ["wallet client request", 'walletClient.request({ method: "eth_sendTransaction", params: [] });'],
+    ["quoted method key", 'provider.request({ "method": "eth_sendTransaction", params: [] });'],
+    ["send method and params", 'provider.send("eth_requestAccounts", []);'],
+    ["sendAsync method and callback", 'provider.sendAsync("eth_accounts", cb);'],
+    ["send object payload", 'provider.send({ method: "eth_requestAccounts" }, cb);'],
+    ["sendAsync object payload", 'web3.currentProvider.sendAsync({ jsonrpc: "2.0", id: 1, method: "eth_sendTransaction", params: [] }, cb);'],
+  ];
+  for (const [label, content] of wallet) assert.equal(hasWallet(content), true, label);
+});
+
+test("R2 RPC regression matrix after tightening wallet-request recognition", async () => {
+  const run = `eval(atob("${Buffer.from('console.log("synthetic");').toString("base64")}"));`;
+  const result = (content) => [detectR2({ filePath: "m.js", content }).length, detectY5({ filePath: "m.js", content }).length];
+  assert.deepEqual(result(`${run}\nwindow.ethereum.request({ method: "eth_requestAccounts" });`), [1, 0], "obfuscation + real request");
+  assert.deepEqual(result(`${run}\nprovider.send("eth_sendTransaction", [tx]);`), [1, 0], "obfuscation + provider send");
+  assert.deepEqual(result(`${run}\nconst m = "eth_requestAccounts";`), [0, 1], "obfuscation + bare RPC string");
+  assert.deepEqual(result(`${run}\nconst req = { method: "eth_requestAccounts" };`), [0, 1], "obfuscation + unused method object");
+  assert.deepEqual(result(`${run}\nfetch("/rpc", { method: "eth_sendTransaction" });`), [0, 1], "obfuscation + HTTP options object");
+  assert.deepEqual(result(`${run}\naxios.request({ method: "eth_requestAccounts", url: "/rpc" });`), [0, 1], "obfuscation + axios config");
+  assert.deepEqual(result('provider.request({ method: "eth_requestAccounts" });'), [0, 0], "real request without obfuscation");
+
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-r2-rpc-"));
+  try {
+    const store = async (fileId, filePath, content) => {
+      const storagePath = expectedStoragePath(86, filePath);
+      await mkdir(path.dirname(path.resolve(projectRoot, storagePath)), { recursive: true });
+      await writeFile(path.resolve(projectRoot, storagePath), bytes(content));
+      const fingerprint = sha256(bytes(content));
+      return {
+        id: fileId, siteId: 86, path: filePath, type: "application/javascript", size: bytes(content).length,
+        fingerprint, storagePath, contentSha256: fingerprint,
+        integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW",
+      };
+    };
+    const site = {
+      id: 86, address: "86.2.344.tape",
+      files: [await store(860, "obfuscated.js", run), await store(861, "wallet.js", 'window.ethereum.request({ method: "eth_requestAccounts" });')],
+    };
+    const db = memoryPrisma();
+    assert.deepEqual((await scanVerifiedSiteFilesForR2({ siteRecord: site, prisma: db, projectRoot })).findings, [], "separate files");
+    assert.equal(db.signs.length, 0);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
   }
 });

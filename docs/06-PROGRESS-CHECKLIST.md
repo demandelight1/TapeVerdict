@@ -33,7 +33,7 @@ Tick a box only when you have seen it work yourself. Finish every box in a phase
 
 Phase 3 is complete. Targeted Scan #30 processed only `2.2.409.tape`, reused its verified `v1/index.html`, and persisted the title `SafeRouter Receipt Desk` as the Site name. The remaining 24 null-name rows were reconciled: 21 are inactive, one active verified homepage has no usable title, one active site has no HTML homepage path, and one active homepage is explicitly skipped by the 2 MiB size limit.
 
-The 96,000-byte JavaScript fingerprint mismatch on `10.2.4.tape` is separately recorded as a TapeOut data-integrity anomaly: the content remains unverified and unstored, and the site remains GREY. It does not block Phase 3 acceptance. The 192 unsupported entries are explicitly skipped with complete metadata and contain no required HTML, JavaScript, CSS, JSON or SVG types. Two gzip files are correctly classified as binary after targeted Scan #28. See [phase-03-read-files.md](./phase-03-read-files.md) for the evidence, counts, limits, and acceptance matrix. Phase 4 has individually implemented and tested R1, Y1, Y2, Y3, Y4, Y5 and Y6; see
+The 96,000-byte JavaScript fingerprint mismatch on `10.2.4.tape` is separately recorded as a TapeOut data-integrity anomaly: the content remains unverified and unstored, and the site remains GREY. It does not block Phase 3 acceptance. The 192 unsupported entries are explicitly skipped with complete metadata and contain no required HTML, JavaScript, CSS, JSON or SVG types. Two gzip files are correctly classified as binary after targeted Scan #28. See [phase-03-read-files.md](./phase-03-read-files.md) for the evidence, counts, limits, and acceptance matrix. Phase 4 has individually implemented and tested R1, R2, Y1, Y2, Y3, Y4, Y5 and Y6; see
 [phase-04-danger-checks.md](./phases/phase-04-danger-checks.md).
 
 ## Phase 4. Danger checks
@@ -45,7 +45,7 @@ The 96,000-byte JavaScript fingerprint mismatch on `10.2.4.tape` is separately r
 - [x] Y2 catches its test page
 - [x] R1 catches its test page
 - [x] Y5 catches its test page
-- [ ] R2 catches its test page
+- [x] R2 catches its test page
 - [ ] R3 catches its test page
 - [ ] A clean test page comes out GREEN
 - [ ] Colour rule built

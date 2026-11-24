@@ -49,8 +49,8 @@ Build the checks that look for danger signs in a site's files, then turn the sig
 ## Step 1 evidence: Y3
 
 The shared registry in `lib/phase4-checks.js` contains R1, R2, R3, Y1, Y2, Y3,
-Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. R1, Y1, Y2, Y3,
-Y4, Y5 and Y6 are implemented; R2 and R3 remain unimplemented.
+Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. R1, R2, Y1, Y2,
+Y3, Y4, Y5 and Y6 are implemented; R3 remains unimplemented.
 
 Y3 reads current stored HTML, JavaScript, CSS, JSON/webmanifest and SVG only
 when the File record is marked `DOWNLOADED_VERIFIED` or `UNCHANGED_VERIFIED`,
@@ -579,9 +579,9 @@ returns:
 - `walletUse` and `hasWalletUse`.
 
 `detectY5` raises signs only when `established` is true and `hasWalletUse`
-is false. When the same file has both, Y5 stays silent and the full analysis
-remains available for the future R2 check. R2 is not registered or
-implemented. The unit is the stored File: an HTML file's inline scripts and
+is false. When the same file has both, Y5 stays silent and R2 (Step 8)
+raises the RED sign from the same analysis. The unit is the stored File: an
+HTML file's inline scripts and
 `<script src>` tags count as one file. Clues and wallet use in different
 files never combine.
 
@@ -652,7 +652,16 @@ reuse):
 - `window`/`globalThis`/`self`/`top`/`parent`.`ethereum` or `["ethereum"]`,
   and bare `ethereum.request|enable|send|sendAsync|on|removeListener|
   isMetaMask|selectedAddress|providers|chainId|isConnected|networkVersion`;
-- string tokens exactly equal to a wallet RPC method: `eth_requestAccounts`,
+- a wallet RPC method actually requested from a provider (Step 8
+  refinement): `receiver.request|send|sendAsync({ method: "…" })` with
+  that object as the call's first argument, or
+  `receiver.send|sendAsync("…", params)` with a second argument. Calls on
+  HTTP clients (axios, `http`/`https`/`$http`, jQuery `$`, got, ky,
+  superagent, xhr) and objects carrying `url`/`baseURL` are excluded. An
+  unused, documentation or configuration object, a `fetch` options object,
+  a `method` nested inside `params`, `.request("…")` with a plain string,
+  a single-argument `send`, a bare string and an array entry are not wallet
+  use. The recognised methods are: `eth_requestAccounts`,
   `eth_accounts`, `eth_sendTransaction`, `eth_sign`, `personal_sign`,
   `eth_signTypedData`(`_v3`/`_v4`), `eth_signTransaction`,
   `wallet_requestPermissions`, `wallet_switchEthereumChain`,
@@ -732,6 +741,118 @@ Tests cover:
 `npm run phase4:test` passes all 78 tests, including the unchanged R1, Y1,
 Y2, Y3, Y4 and Y6 regressions. No real sites, database records or colours
 were scanned or changed.
+
+## Step 8 evidence: R2
+
+`lib/phase4-r2.js` raises a RED R2 sign with the documented English reason,
+"This site hides its code on purpose, and that hidden code uses your
+wallet." The Chinese reason, 此网站含有刻意混淆的代码，并且会调用钱包。,
+remains a draft. R2 is a thin adapter with no parser of its own. It calls
+Y5's `analyzeScrambledCode()` and requires, for the same stored file:
+- **Condition A:** `established` is true. The Y5 confidence rule and every
+  Y5 threshold are inherited unchanged (Strong A concealed code executed,
+  Strong B long `String.fromCharCode`, or the obfuscator-signature
+  combination).
+- **Condition B:** `hasWalletUse` is true, using exactly the Y5 wallet-use
+  indicators listed under Step 7.
+
+| Obfuscation | Wallet use in the same file | Result |
+| --- | --- | --- |
+| Yes | Yes | R2 RED only (Y5 suppressed) |
+| Yes | No | Y5 YELLOW only |
+| No | Yes | Neither |
+| No | No | Neither |
+
+The unit is the stored File. An HTML file's inline scripts and `<script
+src>` tags are part of that HTML file, as in Y5. Separate stored files are
+never merged: obfuscation in `a.js` and wallet use in `b.js` produce Y5 for
+`a.js` and nothing for `b.js`, even on the same page or Site, and never
+across Sites.
+
+**Shared changes to `lib/phase4-y5.js`.**
+- A wallet RPC method name now counts as wallet use only when it takes part
+  in an actual provider request: a `{ method: "…" }` object passed directly
+  as the first argument of `.request(`, `.send(` or `.sendAsync(`, or
+  `.send|.sendAsync("…", params)` with a second argument. HTTP-client
+  receivers and objects with `url`/`baseURL` are excluded. A bare string, an
+  unused `method` object, a documentation or configuration object, and an
+  HTTP options object no longer count. Without this, a file with
+  obfuscation and such a non-request would have had Y5 suppressed and no R2
+  raised. Such a file now receives Y5. Every existing Y5 fixture and test
+  passes unchanged.
+- The per-clue evidence wording moved, unchanged, into the exported
+  `scrambledCodeEvidence(analysis)`, so Y5 and R2 describe identical clues
+  identically.
+
+**Wallet use is code, not text.** Comments, prose and documentation strings,
+template text, a "Connect your wallet" heading, an unrelated `ethereum`
+object (`ethereum.price`), wallet-named variables and bare RPC-name strings
+are not wallet use. `<pre>`/`<code>` examples, JSON and non-JavaScript script
+blocks are not analysed. Normal minified wallet code is clean unless the Y5
+analysis independently establishes obfuscation.
+
+**Evidence and persistence.** R2 raises one sign per obfuscation clue that
+Y5 would have reported (one per strong clue, or one for a signature
+combination), at most 20 per file, at that clue's location. The evidence is
+the Y5 clue summary, then the first wallet-use clue in the file with its own
+line and column, for example "Scrambled code: atob output passed to eval;
+same file uses the wallet: eth_requestAccounts request (line 4, column 37)
+at line 2, column 1". The obfuscation summary is shortened first if needed,
+so the wallet clue and location always survive the 300-character limit.
+Payloads are never quoted. Signs are saved through
+`scanVerifiedSiteFilesForCheck`. Only content whose status, integrity, size,
+declared fingerprint and content hash verify is analysed. Each File's
+previous R2 signs are replaced in one transaction. No schema change or
+migration was needed.
+
+**Known limitations.** These are inherited from Y5:
+- Wallet calls hidden inside an encoded payload are invisible, so such a
+  file receives Y5 rather than R2.
+- Wallet libraries are recognised only through the listed imports,
+  `require`/`import()`, the listed constructors and factories, `ethers.*`
+  members, and wallet-named `<script src>` files. A bundled library is
+  recognised by the `window.ethereum`, RPC or signing calls it contains,
+  not by its name.
+- RPC methods or payloads passed through a variable (`const m = "eth_…";
+  request({ method: m })`, or `const payload = { method: "eth_…" };
+  request(payload)`) are not wallet use. Neither is a provider call on a
+  receiver named like an HTTP client.
+
+**Fixtures and tests.** Synthetic, harmless fixtures (every payload decodes
+to a `console.log` line) are in `scripts/phase4-fixtures/r2/`:
+- `planted/` gives 8 R2 signs and no Y5:
+  - an encoded payload run plus `eth_requestAccounts`, `window.ethereum`,
+    `eth_sendTransaction`, a `.signMessage()` call, or an `ethers` import;
+  - a 21-code `fromCharCode` plus a wallet request;
+  - an `_0x` signature with escaped text plus `window.ethereum`;
+  - an inline HTML script combining a decode-and-run with a
+    `window.ethereum` request.
+- `y5-only/` gives 4 Y5 signs and no R2, including obfuscation next to bare
+  RPC-name strings.
+- `wallet-only/` gives neither for `window.ethereum`, `eth_requestAccounts`,
+  `eth_sendTransaction`, a signing call and a viem wallet client.
+- `separate/` holds an HTML page, an obfuscated file and a wallet file. It
+  gives no R2, and Y5 only for the obfuscated file.
+- `clean/` gives neither: minified wallet code, a documentation page with
+  wallet APIs in text, comments and strings, ordinary wallet code with
+  harmless `eval`, and an ethers `<script src>` page.
+
+Tests cover:
+- the result matrix, and both directions of the wallet-evidence boundary,
+  including unused, documentation, configuration and HTTP `method` objects;
+- that R2 never broadens Y5 (sub-threshold obfuscation plus wallet code
+  gives nothing);
+- that R2 locations equal `scrambledCodeEvidence`;
+- the evidence bounds;
+- persistence, duplicate replacement, no file holding both Y5 and R2, and
+  no combination across files or Sites;
+- unverified, incomplete, corrupt, removed and edited-after-verification
+  rejection;
+- distinctness from the other checks.
+
+`npm run phase4:test` passes all 88 tests, including the unchanged Y5, R1,
+Y1, Y2, Y3, Y4 and Y6 regressions. No real sites, database records or
+colours were scanned or changed.
 
 The RED/YELLOW/GREY precedence question below remains unresolved and no colour
 aggregation or Site colour update is implemented.

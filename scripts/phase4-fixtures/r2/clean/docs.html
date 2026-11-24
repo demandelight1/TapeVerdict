@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Synthetic R2 clean fixture: documentation</title>
+  </head>
+  <body>
+    <h1>Connect your wallet</h1>
+    <p>Call window.ethereum.request with eth_requestAccounts, then eth_sendTransaction.</p>
+    <p>Obfuscated code often runs eval(atob(...)) on an encoded string such as Y29uc29sZS5sb2coInN5bnRoZXRpYyBSMiBmaXh0dXJlOiBoYXJtbGVzcyBkZWNvZGVkIHRleHQiKTs=.</p>
+    <pre><code>eval(atob("Y29uc29sZS5sb2coInN5bnRoZXRpYyBSMiBmaXh0dXJlOiBoYXJtbGVzcyBkZWNvZGVkIHRleHQiKTs="));
+window.ethereum.request({ method: "eth_requestAccounts" });</code></pre>
+    <script>
+      // window.ethereum.request({ method: "eth_requestAccounts" }) is documented above.
+      var help = "Use eth_requestAccounts to connect your wallet";
+      var walletName = "My wallet";
+      var ethereum = { price: 1 };
+      ethereum.price += 1;
+    </script>
+  </body>
+</html>
