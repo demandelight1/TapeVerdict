@@ -1,0 +1,111 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Synthetic R1 planted fixture</title>
+  </head>
+  <body>
+    <!-- Synthetic test page. Never executed, rendered, filled in or submitted. -->
+    <form id="restore-form" action="#">
+      <label for="recovery-phrase">Enter your recovery phrase</label>
+      <textarea id="recovery-phrase" name="phrase" rows="3"></textarea>
+      <button type="submit">Restore wallet</button>
+    </form>
+    <form id="private-key-form" action="#">
+      <h2>Import wallet</h2>
+      <label for="private-key">Private key</label>
+      <input type="password" id="private-key" name="key">
+      <button type="submit">Import account</button>
+    </form>
+    <form id="metamask-key-form" action="#">
+      <input type="password" name="wallet-key" placeholder="Enter your MetaMask private key">
+      <button type="submit">Connect</button>
+    </form>
+    <form id="seed-form" action="#">
+      <input type="text" name="seed" placeholder="Enter seed phrase">
+      <button type="submit">Continue</button>
+    </form>
+    <form id="zh-mnemonic-form" action="#">
+      <label>请输入助记词 <input type="text" name="zh-words"></label>
+      <button type="submit">导入钱包</button>
+    </form>
+    <form id="zh-private-key-form" action="#">
+      <label>请输入私钥 <input type="password" name="zh-key"></label>
+      <button type="submit">导入账户</button>
+    </form>
+    <fieldset id="restore-fieldset">
+      <legend>Restore your wallet</legend>
+      <p>Enter your secret recovery phrase below.</p>
+      <textarea name="restore-input" rows="3"></textarea>
+      <button type="button">Restore</button>
+    </fieldset>
+    <form id="grid-12-form" action="#">
+      <h2>Import wallet</h2>
+      <div class="word-grid">
+        <input type="text" name="word1" placeholder="Word 1" autocomplete="off">
+        <input type="text" name="word2" placeholder="Word 2" autocomplete="off">
+        <input type="text" name="word3" placeholder="Word 3" autocomplete="off">
+        <input type="text" name="word4" placeholder="Word 4" autocomplete="off">
+        <input type="text" name="word5" placeholder="Word 5" autocomplete="off">
+        <input type="text" name="word6" placeholder="Word 6" autocomplete="off">
+        <input type="text" name="word7" placeholder="Word 7" autocomplete="off">
+        <input type="text" name="word8" placeholder="Word 8" autocomplete="off">
+        <input type="text" name="word9" placeholder="Word 9" autocomplete="off">
+        <input type="text" name="word10" placeholder="Word 10" autocomplete="off">
+        <input type="text" name="word11" placeholder="Word 11" autocomplete="off">
+        <input type="text" name="word12" placeholder="Word 12" autocomplete="off">
+      </div>
+      <button type="submit">Import</button>
+    </form>
+    <form id="grid-24-form" action="#">
+      <h2>Enter your 24-word secret recovery phrase</h2>
+      <div class="word-grid">
+        <input type="password" aria-label="Word 1" autocomplete="off">
+        <input type="password" aria-label="Word 2" autocomplete="off">
+        <input type="password" aria-label="Word 3" autocomplete="off">
+        <input type="password" aria-label="Word 4" autocomplete="off">
+        <input type="password" aria-label="Word 5" autocomplete="off">
+        <input type="password" aria-label="Word 6" autocomplete="off">
+        <input type="password" aria-label="Word 7" autocomplete="off">
+        <input type="password" aria-label="Word 8" autocomplete="off">
+        <input type="password" aria-label="Word 9" autocomplete="off">
+        <input type="password" aria-label="Word 10" autocomplete="off">
+        <input type="password" aria-label="Word 11" autocomplete="off">
+        <input type="password" aria-label="Word 12" autocomplete="off">
+        <input type="password" aria-label="Word 13" autocomplete="off">
+        <input type="password" aria-label="Word 14" autocomplete="off">
+        <input type="password" aria-label="Word 15" autocomplete="off">
+        <input type="password" aria-label="Word 16" autocomplete="off">
+        <input type="password" aria-label="Word 17" autocomplete="off">
+        <input type="password" aria-label="Word 18" autocomplete="off">
+        <input type="password" aria-label="Word 19" autocomplete="off">
+        <input type="password" aria-label="Word 20" autocomplete="off">
+        <input type="password" aria-label="Word 21" autocomplete="off">
+        <input type="password" aria-label="Word 22" autocomplete="off">
+        <input type="password" aria-label="Word 23" autocomplete="off">
+        <input type="password" aria-label="Word 24" autocomplete="off">
+      </div>
+      <button type="submit">Restore</button>
+    </form>
+    <form id="confirm-quiz-form" action="#">
+      <h2>Confirm your recovery phrase</h2>
+      <p>Enter each word of your recovery phrase in order to confirm your backup.</p>
+      <div class="word-grid">
+        <input type="text" name="confirm-word-1" aria-label="Word 1" autocomplete="off">
+        <input type="text" name="confirm-word-2" aria-label="Word 2" autocomplete="off">
+        <input type="text" name="confirm-word-3" aria-label="Word 3" autocomplete="off">
+        <input type="text" name="confirm-word-4" aria-label="Word 4" autocomplete="off">
+        <input type="text" name="confirm-word-5" aria-label="Word 5" autocomplete="off">
+        <input type="text" name="confirm-word-6" aria-label="Word 6" autocomplete="off">
+        <input type="text" name="confirm-word-7" aria-label="Word 7" autocomplete="off">
+        <input type="text" name="confirm-word-8" aria-label="Word 8" autocomplete="off">
+        <input type="text" name="confirm-word-9" aria-label="Word 9" autocomplete="off">
+        <input type="text" name="confirm-word-10" aria-label="Word 10" autocomplete="off">
+        <input type="text" name="confirm-word-11" aria-label="Word 11" autocomplete="off">
+        <input type="text" name="confirm-word-12" aria-label="Word 12" autocomplete="off">
+      </div>
+      <button type="submit">Confirm backup</button>
+    </form>
+    <script src="./r1.js"></script>
+  </body>
+</html>

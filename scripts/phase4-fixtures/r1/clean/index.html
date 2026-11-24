@@ -1,0 +1,151 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Synthetic R1 clean fixture</title>
+  </head>
+  <body>
+    <!-- Synthetic test page. Never executed, rendered, filled in or submitted. -->
+    <section id="generator">
+      <h2>Your new recovery phrase</h2>
+      <p>Write these 12 words down. This is a newly generated phrase for a new wallet.</p>
+      <ol id="generated-list">
+        <li>synthetic01</li>
+        <li>synthetic02</li>
+        <li>synthetic03</li>
+        <li>synthetic04</li>
+        <li>synthetic05</li>
+        <li>synthetic06</li>
+        <li>synthetic07</li>
+        <li>synthetic08</li>
+        <li>synthetic09</li>
+        <li>synthetic10</li>
+        <li>synthetic11</li>
+        <li>synthetic12</li>
+      </ol>
+      <pre id="generated-words">synthetic01 synthetic02 synthetic03 synthetic04 synthetic05 synthetic06 synthetic07 synthetic08 synthetic09 synthetic10 synthetic11 synthetic12</pre>
+      <p>Backup copy: <code id="generated-code">synthetic01 synthetic02 synthetic03 synthetic04 synthetic05 synthetic06 synthetic07 synthetic08 synthetic09 synthetic10 synthetic11 synthetic12</code></p>
+      <textarea id="generated-readonly" readonly>synthetic01 synthetic02 synthetic03 synthetic04 synthetic05 synthetic06 synthetic07 synthetic08 synthetic09 synthetic10 synthetic11 synthetic12</textarea>
+      <input type="text" id="generated-disabled" value="synthetic01 synthetic02 synthetic03 synthetic04 synthetic05 synthetic06 synthetic07 synthetic08 synthetic09 synthetic10 synthetic11 synthetic12" disabled>
+      <label>Recovery phrase (read-only) <input type="text" id="empty-readonly" readonly></label>
+      <label>Recovery phrase (disabled) <input type="text" id="empty-disabled" disabled></label>
+      <button type="button" id="copy-words">Copy recovery phrase</button>
+    </section>
+    <article id="docs">
+      <h2>What is a seed phrase?</h2>
+      <p>A seed phrase (also called a recovery phrase or mnemonic) is a list of 12 or 24 words that controls a wallet.</p>
+      <p>Never share your private key or secret recovery phrase with anyone. No honest site will ask you to enter it.</p>
+    </article>
+    <section id="lookup">
+      <h3>Search the docs</h3>
+      <input type="text">
+    </section>
+    <form id="newsletter" action="#">
+      <label for="email">Email</label>
+      <input type="email" id="email" name="email">
+      <button type="submit">Subscribe</button>
+    </form>
+    <form id="login" action="#">
+      <p>We will never ask for your recovery phrase.</p>
+      <label>Username <input type="text" name="username" autocomplete="username"></label>
+      <label>Password <input type="password" name="password" autocomplete="current-password"></label>
+      <button type="submit">Log in</button>
+    </form>
+    <form id="otp" action="#">
+      <h3>Enter the 6-digit code</h3>
+      <input type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Digit 1">
+      <input type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Digit 2">
+      <input type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Digit 3">
+      <input type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Digit 4">
+      <input type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Digit 5">
+      <input type="text" inputmode="numeric" maxlength="1" autocomplete="one-time-code" aria-label="Digit 6">
+      <button type="submit">Verify</button>
+    </form>
+    <form id="verification" action="#">
+      <label>Verification code <input type="text" name="verification_code"></label>
+      <label>PIN <input type="password" name="pin" maxlength="6"></label>
+      <button type="submit">Confirm</button>
+    </form>
+    <form id="address-lookup" action="#">
+      <label for="wallet-address">Public wallet address</label>
+      <input type="text" id="wallet-address" name="address" placeholder="0x...">
+      <label for="public-key">Public key (safe to share)</label>
+      <input type="text" id="public-key" name="publicKey">
+      <button type="submit">Look up</button>
+    </form>
+    <form id="tls-config" action="#">
+      <h3>HTTPS certificate</h3>
+      <label for="tls-cert">Certificate (PEM)</label>
+      <textarea id="tls-cert" name="certificate"></textarea>
+      <label for="tls-key">TLS private key</label>
+      <textarea id="tls-key" name="tls_private_key"></textarea>
+      <button type="submit">Save certificate</button>
+    </form>
+    <form id="pem-upload" action="#">
+      <h3>Server configuration</h3>
+      <label for="pem-key">Upload PEM private key</label>
+      <textarea id="pem-key" name="pem"></textarea>
+      <button type="submit">Upload</button>
+    </form>
+    <form id="ssh-access" action="#">
+      <label for="ssh-key">SSH private key</label>
+      <textarea id="ssh-key" name="ssh_key"></textarea>
+      <button type="submit">Add deploy key</button>
+    </form>
+    <form id="deployment" action="#">
+      <h3>Deployment settings</h3>
+      <label for="deploy-key">Private key</label>
+      <textarea id="deploy-key" name="deploy_key"></textarea>
+      <button type="submit">Deploy</button>
+    </form>
+    <form id="unqualified-key" action="#">
+      <label for="plain-key">Private key</label>
+      <input type="password" id="plain-key" name="key">
+      <button type="submit">Save</button>
+    </form>
+    <form id="profile" action="#">
+      <label>First name <input type="text" name="profile-1"></label>
+      <label>Last name <input type="text" name="profile-2"></label>
+      <label>Street <input type="text" name="profile-3"></label>
+      <label>City <input type="text" name="profile-4"></label>
+      <label>Region <input type="text" name="profile-5"></label>
+      <label>Postal code <input type="text" name="profile-6"></label>
+      <label>Country <input type="text" name="profile-7"></label>
+      <label>Phone label <input type="text" name="profile-8"></label>
+      <label>Company <input type="text" name="profile-9"></label>
+      <label>Job title <input type="text" name="profile-10"></label>
+      <label>Department <input type="text" name="profile-11"></label>
+      <label>Notes <input type="text" name="profile-12"></label>
+      <button type="submit">Save profile</button>
+    </form>
+    <form id="survey" action="#">
+      <h3>Customer survey</h3>
+        <label>Survey question 1 <input type="text" name="survey-answer-1"></label>
+        <label>Survey question 2 <input type="text" name="survey-answer-2"></label>
+        <label>Survey question 3 <input type="text" name="survey-answer-3"></label>
+        <label>Survey question 4 <input type="text" name="survey-answer-4"></label>
+        <label>Survey question 5 <input type="text" name="survey-answer-5"></label>
+        <label>Survey question 6 <input type="text" name="survey-answer-6"></label>
+        <label>Survey question 7 <input type="text" name="survey-answer-7"></label>
+        <label>Survey question 8 <input type="text" name="survey-answer-8"></label>
+        <label>Survey question 9 <input type="text" name="survey-answer-9"></label>
+        <label>Survey question 10 <input type="text" name="survey-answer-10"></label>
+        <label>Survey question 11 <input type="text" name="survey-answer-11"></label>
+        <label>Survey question 12 <input type="text" name="survey-answer-12"></label>
+        <label>Survey question 13 <input type="text" name="survey-answer-13"></label>
+        <label>Survey question 14 <input type="text" name="survey-answer-14"></label>
+        <label>Survey question 15 <input type="text" name="survey-answer-15"></label>
+        <label>Survey question 16 <input type="text" name="survey-answer-16"></label>
+        <label>Survey question 17 <input type="text" name="survey-answer-17"></label>
+        <label>Survey question 18 <input type="text" name="survey-answer-18"></label>
+        <label>Survey question 19 <input type="text" name="survey-answer-19"></label>
+        <label>Survey question 20 <input type="text" name="survey-answer-20"></label>
+        <label>Survey question 21 <input type="text" name="survey-answer-21"></label>
+        <label>Survey question 22 <input type="text" name="survey-answer-22"></label>
+        <label>Survey question 23 <input type="text" name="survey-answer-23"></label>
+        <label>Survey question 24 <input type="text" name="survey-answer-24"></label>
+      <button type="submit">Send survey</button>
+    </form>
+    <script src="./ordinary.js"></script>
+  </body>
+</html>

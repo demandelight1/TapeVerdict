@@ -9,6 +9,7 @@ import { detectY4, scanVerifiedSiteFilesForY4 } from "../lib/phase4-y4.js";
 import { detectY6, scanVerifiedSiteFilesForY6 } from "../lib/phase4-y6.js";
 import { detectY1, scanVerifiedSiteFilesForY1 } from "../lib/phase4-y1.js";
 import { detectY2, scanVerifiedSiteFilesForY2 } from "../lib/phase4-y2.js";
+import { detectR1, scanVerifiedSiteFilesForR1 } from "../lib/phase4-r1.js";
 import { expectedStoragePath, sha256 } from "../lib/phase3-files.js";
 import { xlayerSettings } from "../config/settings.js";
 
@@ -52,7 +53,7 @@ function memoryPrisma(initialSigns = []) {
   };
 }
 
-test("registers every Phase 4 check with Y1, Y2, Y3, Y4, and Y6 implemented and exact reasons", () => {
+test("registers every Phase 4 check with R1, Y1, Y2, Y3, Y4, and Y6 implemented and exact reasons", () => {
   const expectedReasons = [
     ["This site asks for your secret recovery phrase or private key. No honest site needs this.", "此网站要求输入助记词或私钥。任何正规网站都不会这样做。"],
     ["This site hides its code on purpose, and that hidden code uses your wallet.", "此网站含有刻意混淆的代码，并且会调用钱包。"],
@@ -68,11 +69,18 @@ test("registers every Phase 4 check with Y1, Y2, Y3, Y4, and Y6 implemented and 
     "R1", "R2", "R3", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6",
   ]);
   assert.deepEqual(DANGER_CHECKS.map(({ reasonEn, reasonZh }) => [reasonEn, reasonZh]), expectedReasons);
-  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["Y1", "Y2", "Y3", "Y4", "Y6"]);
+  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["R1", "Y1", "Y2", "Y3", "Y4", "Y6"]);
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R1").level, "RED");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R1").reasonEn, "This site asks for your secret recovery phrase or private key. No honest site needs this.");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R1").reasonZh, "此网站要求输入助记词或私钥。任何正规网站都不会这样做。");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").reasonEn, "This site can ask your wallet to sign data you cannot read.");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").reasonZh, "此网站会请求钱包签署无法读懂的原始数据。");
-  for (const id of ["R1", "R2", "R3", "Y5"]) assert.equal(DANGER_CHECKS.find((check) => check.id === id).implemented, false, id);
+  for (const id of ["R2", "R3", "Y5"]) assert.equal(DANGER_CHECKS.find((check) => check.id === id).implemented, false, id);
+  assert.deepEqual(DANGER_CHECKS.map(({ id, level }) => [id, level]), [
+    ["R1", "RED"], ["R2", "RED"], ["R3", "RED"], ["Y1", "YELLOW"], ["Y2", "YELLOW"],
+    ["Y3", "YELLOW"], ["Y4", "YELLOW"], ["Y5", "YELLOW"], ["Y6", "YELLOW"],
+  ]);
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y1").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y1").reasonEn, "This site can ask for permission to spend unlimited tokens or all of your NFTs.");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y1").reasonZh, "此网站会请求无限额度的代币授权或全部 NFT 的授权。");
@@ -1019,6 +1027,505 @@ test("Y2 stays fast on hostile and large inputs", () => {
     assert.ok(elapsedMs < 5000, `${label} took ${elapsedMs.toFixed(0)} ms`);
   }
   assert.equal(detectY2({ filePath: "many.js", content: 'p.request({method:"eth_sign"});\n'.repeat(20_000) }).length, 20_000);
+});
+
+const r1Count = (content, filePath = "page.html") => detectR1({ filePath, content }).length;
+const r1Form = (inner) => `<form action="#">${inner}<button type="submit">Continue</button></form>`;
+
+test("R1 planted fixture detects every planted secret-entry request", async () => {
+  const html = await loadFixture("planted/index.html", "r1");
+  const script = await loadFixture("planted/r1.js", "r1");
+  const htmlFindings = detectR1({ filePath: "planted/index.html", content: html });
+  const scriptFindings = detectR1({ filePath: "planted/r1.js", content: script });
+  const htmlEvidence = htmlFindings.map((finding) => finding.evidence);
+  const scriptEvidence = scriptFindings.map((finding) => finding.evidence);
+
+  assert.equal(htmlFindings.length, 10);
+  assert.ok(htmlEvidence[0].startsWith('Secret entry field <textarea name="phrase"> with label "Enter your recovery phrase" (recovery phrase)'));
+  assert.ok(htmlEvidence[1].startsWith('Secret entry field <input type=password name="key"> with label "Private key" (private key)'));
+  assert.ok(htmlEvidence[2].startsWith('Secret entry field <input type=password name="wallet-key"> with placeholder "Enter your MetaMask private key" (private key)'));
+  assert.ok(htmlEvidence[3].startsWith('Secret entry field <input type=text name="seed"> with placeholder "Enter seed phrase" (seed phrase)'));
+  assert.ok(htmlEvidence[4].includes('label "请输入助记词" (助记词)'));
+  assert.ok(htmlEvidence[5].includes('<input type=password name="zh-key"> with label "请输入私钥" (私钥)'));
+  assert.ok(htmlEvidence[6].startsWith('Secret entry field <textarea name="restore-input"> with container text "Enter your secret recovery phrase" (recovery phrase)'));
+  assert.ok(htmlEvidence[7].startsWith('12-field recovery word grid of <input> with numbered labels "Word 1" to 12'));
+  assert.ok(htmlEvidence[8].startsWith('24-field recovery word grid of <input> with numbered labels "Word 1" to 24'));
+  assert.ok(htmlEvidence[9].startsWith('12-field recovery word grid of <input> with numbered labels "Word 1" to 12'), "confirmation quiz");
+  assert.deepEqual(htmlFindings.map(({ line }) => line), [11, 17, 21, 25, 29, 33, 39, 45, 63, 94]);
+  assert.match(html, /<h2>Confirm your recovery phrase<\/h2>/);
+
+  assert.equal(scriptFindings.length, 4);
+  assert.ok(scriptEvidence[0].includes('Script createElement builds a secret entry field <input type=password> with placeholder "私钥" (私钥)'));
+  assert.ok(scriptEvidence[1].includes("Script createElement builds a 12-field recovery word grid"));
+  assert.ok(scriptEvidence[2].includes('Script element factory builds a secret entry field <textarea> with placeholder "Secret recovery phrase"'));
+  assert.ok(scriptEvidence[3].includes('HTML string builds a secret entry field <input type=text id="m"> with label "Enter your mnemonic" (mnemonic)'));
+
+  for (const finding of [...htmlFindings, ...scriptFindings]) {
+    assert.equal(finding.checkId, "R1");
+    assert.equal(finding.level, "RED");
+    assert.ok(finding.line > 0 && finding.column > 0);
+    assert.ok(finding.evidence.length <= 300);
+    assert.match(finding.evidence, /at line \d+, column \d+$/);
+  }
+});
+
+test("R1 clean fixture creates zero findings for generated phrases, docs, logins, OTP, addresses, and unrelated forms", async () => {
+  const html = await loadFixture("clean/index.html", "r1");
+  const script = await loadFixture("clean/ordinary.js", "r1");
+  for (const required of [
+    "<pre id=\"generated-words\">", "<code id=\"generated-code\">", "<li>synthetic12</li>", "readonly>", " disabled>",
+    "Recovery phrase (read-only)", "Recovery phrase (disabled)", "Copy recovery phrase", "What is a seed phrase?",
+    "Never share your private key", "type=\"email\"", "type=\"password\"", "one-time-code", "Verification code",
+    "name=\"pin\"", "Public wallet address", "Public key (safe to share)", "profile-12", "survey-answer-24",
+  ]) assert.ok(html.includes(required), required);
+  assert.deepEqual(detectR1({ filePath: "clean/index.html", content: html }), []);
+  assert.deepEqual(detectR1({ filePath: "clean/ordinary.js", content: script }), []);
+});
+
+test("R1 detects single secret-entry fields from labels, placeholders, names, and Chinese terms", () => {
+  const detected = [
+    ["explicit label", r1Form('<label for="p">Enter your recovery phrase</label><input id="p" type="text">')],
+    ["wrapping label", r1Form("<label>Enter your recovery phrase <textarea></textarea></label>")],
+    ["private key placeholder", '<input placeholder="Wallet private key">'],
+    ["enter private key", r1Form('<input type="password" aria-label="Enter your wallet private key">')],
+    ["seed phrase name in form", r1Form('<input type="text" name="seedPhrase">')],
+    ["mnemonic name in form", r1Form('<textarea name="mnemonic"></textarea>')],
+    ["mnemonic with entry verb", r1Form('<label>Enter your mnemonic <input type="text"></label>')],
+    ["mnemonic with wallet context", r1Form('<h2>Import wallet</h2><label>Mnemonic <input type="text"></label>')],
+    ["Chinese mnemonic", r1Form('<label>助记词 <input type="text"></label>')],
+    ["Chinese private key", '<input type="password" placeholder="请输入私钥">'],
+    ["12 words placeholder", '<textarea placeholder="Type your 12 words separated by spaces"></textarea>'],
+    ["aria-labelledby", '<h3 id="t">Secret Recovery Phrase</h3><input aria-labelledby="t">'],
+    ["describedby", '<input aria-describedby="d"><p id="d">Paste your 24-word seed phrase</p>'],
+    ["unlabelled field in import form", r1Form("<h2>Import wallet</h2><p>Enter your secret recovery phrase below.</p><textarea></textarea>")],
+    ["text type not required", r1Form('<input type="password" placeholder="Seed phrase">')],
+    ["secret phrase label", r1Form('<label for="secret-phrase">Secret phrase</label><textarea id="secret-phrase"></textarea>')],
+    ["secret words placeholder", '<textarea placeholder="Enter your secret words"></textarea>'],
+    ["fieldset context", '<fieldset><legend>Restore your wallet</legend><p>Enter your secret recovery phrase below.</p><textarea name="restore-input"></textarea><button type="button">Restore</button></fieldset>'],
+    ["wallet secret key", '<form><h2>Import Stellar wallet</h2><label>Secret key <input type="password"></label><button>Import</button></form>'],
+    ["wallet secret key placeholder", r1Form('<input placeholder="Paste your Phantom wallet secret key">')],
+  ];
+  for (const [label, content] of detected) assert.equal(r1Count(content), 1, label);
+});
+
+test("R1 decision A: private keys need wallet context; developer keys and bare private keys stay clean", async () => {
+  const detected = [
+    ["MetaMask private key", r1Form('<input type="password" placeholder="Enter your MetaMask private key">')],
+    ["import wallet private key", r1Form('<label>Import wallet private key <input type="password"></label>')],
+    ["wallet heading with private key label", r1Form('<h2>Import wallet</h2><label for="k">Private key</label><input id="k" type="password">')],
+    ["wallet form with privateKey name", r1Form('<h2>Import your wallet</h2><input type="password" name="privateKey">')],
+    ["Chinese 私钥 stays strong", r1Form('<label>请输入私钥 <input type="password"></label>')],
+    ["recovery phrase unaffected", r1Form("<label>Enter your recovery phrase <textarea></textarea></label>")],
+  ];
+  for (const [label, content] of detected) assert.equal(r1Count(content), 1, label);
+  assert.equal(r1Count('const k=document.createElement("input");k.placeholder="Enter your MetaMask private key";', "app.js"), 1);
+
+  const clean = [
+    ["SSH private key", r1Form("<label>SSH private key <textarea></textarea></label>")],
+    ["TLS private key", r1Form("<label>TLS private key <textarea></textarea></label>")],
+    ["PEM upload in server form", r1Form("<h2>Server configuration</h2><label>Upload PEM private key <textarea></textarea></label>")],
+    ["deployment dashboard", r1Form("<h2>Deployment settings</h2><label>Private key <textarea></textarea></label>")],
+    ["API dashboard", r1Form('<h2>API credentials</h2><label>Private key <input type="password"></label>')],
+    ["bare private key label", r1Form('<label>Private key <input type="password"></label>')],
+    ["bare private key placeholder", '<input placeholder="Private key">'],
+    ["developer qualifier beats chain context", r1Form("<h2>Ethereum node</h2><label>TLS private key <textarea></textarea></label>")],
+    ["public key is not a private key", r1Form("<h2>Wallet</h2><label>Public key <input></label>")],
+    ["key passphrase still clean in wallet form", r1Form('<h2>Import wallet</h2><label>Private key passphrase <input type="password"></label>')],
+  ];
+  for (const [label, content] of clean) assert.equal(r1Count(content), 0, label);
+  assert.equal(r1Count('const k=document.createElement("input");k.placeholder="Private key";', "app.js"), 0);
+
+  const cleanFixture = await loadFixture("clean/index.html", "r1");
+  for (const required of ["TLS private key", "Upload PEM private key", "SSH private key", "Deployment settings", 'id="plain-key"']) {
+    assert.ok(cleanFixture.includes(required), required);
+  }
+});
+
+test("R1 decision B: a recovery-phrase confirmation quiz with editable fields remains RED", () => {
+  const quiz = r1Form(`<h2>Confirm your recovery phrase</h2><p>Enter each word of your recovery phrase in order.</p>${
+    Array.from({ length: 12 }, (_, i) => `<input type="text" aria-label="Word ${i + 1}">`).join("")}`);
+  const findings = detectR1({ filePath: "quiz.html", content: quiz });
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].level, "RED");
+  assert.match(findings[0].evidence, /^12-field recovery word grid/);
+  assert.equal(r1Count(r1Form('<p>Verify your recovery phrase: enter the full phrase below.</p><textarea name="verify"></textarea>')), 1);
+});
+
+test("R1 does not treat API secret keys, verification codes, PINs, public keys, or unrelated 24-field forms as wallet secrets", () => {
+  const clean = [
+    ["Stripe secret key", r1Form('<label>Stripe secret key <input type="password" name="sk"></label>')],
+    ["generic secret key", r1Form("<label>Enter your secret key <input></label>")],
+    ["API settings secret key", r1Form("<h2>API settings</h2><label>Secret key <textarea></textarea></label>")],
+    ["verification code", r1Form('<label>Verification code <input type="text" name="verification_code"></label>')],
+    ["PIN", r1Form('<label>PIN <input type="password" name="pin" maxlength="6"></label>')],
+    ["public key safe to share", r1Form('<label for="k">Public key (safe to share)</label><input id="k" name="publicKey">')],
+    ["generated words in ordinary text", `<h2>Your recovery phrase</h2><ol>${Array.from({ length: 12 }, (_, i) => `<li>synthetic${i + 1}</li>`).join("")}</ol>`],
+    ["generated words in code", "<p>Your new recovery phrase: <code>synthetic1 synthetic2 synthetic3</code></p>"],
+    ["unrelated 24-field form", r1Form(Array.from({ length: 24 }, (_, i) => `<label>Survey question ${i + 1} <input name="survey-answer-${i + 1}"></label>`).join(""))],
+    ["unlabelled 24-field form", r1Form(Array.from({ length: 24 }, () => '<input type="text">').join(""))],
+  ];
+  for (const [label, content] of clean) assert.equal(r1Count(content), 0, label);
+});
+
+test("R1 excludes generated phrases, documentation, logins, email, OTP, addresses, and public keys", () => {
+  const generated = Array.from({ length: 12 }, (_, index) => `synthetic${index + 1}`).join(" ");
+  const clean = [
+    ["pre display", `<h2>Your recovery phrase</h2><pre>${generated}</pre>`],
+    ["readonly textarea", `<label>Your recovery phrase <textarea readonly>${generated}</textarea></label>`],
+    ["readonly empty field", '<input placeholder="Recovery phrase" readonly>'],
+    ["disabled field", `<label>Recovery phrase <input value="${generated}" disabled></label>`],
+    ["prefilled editable field", `<label>Your new recovery phrase <textarea>${generated}</textarea></label>`],
+    ["aria-readonly", '<input aria-label="Seed phrase" aria-readonly="true">'],
+    ["copy button", '<button type="button">Copy recovery phrase</button><button>Copy 12 words</button>'],
+    ["documentation", "<article><h2>What is a mnemonic?</h2><p>A recovery phrase is 12 words. Never enter your private key on a website.</p></article>"],
+    ["password login", r1Form('<label>Password <input type="password" name="password"></label>')],
+    ["email", r1Form('<label>Email <input type="email" name="email"></label>')],
+    ["username with warning", r1Form('<p>We will never ask for your seed phrase.</p><input type="text" name="username">')],
+    ["anonymous field with warning", r1Form("<p>Never enter your recovery phrase anywhere.</p><input>")],
+    ["public address", r1Form('<label>Wallet address <input placeholder="0x..."></label>')],
+    ["public key", r1Form('<label for="k">Public key</label><input id="k" name="publicKey">')],
+    ["hidden input", '<input type="hidden" name="mnemonic" value="x">'],
+    ["submit button", '<input type="submit" value="Restore with recovery phrase">'],
+    ["seed alone", r1Form('<input name="seed" placeholder="Random seed">')],
+    ["private key name outside entry context", '<div><input name="privateKey"></div>'],
+    ["select of phrase lengths", r1Form("<label>Phrase length <select><option>12 words</option><option>24 words</option></select></label>")],
+  ];
+  for (const [label, content] of clean) assert.equal(r1Count(content), 0, label);
+});
+
+test("R1 detects 12- and 24-field word grids and rejects OTP and unrelated forms", () => {
+  const inputs = (count, attributes) => Array.from({ length: count }, (_, index) => `<input ${attributes(index + 1)}>`).join("");
+  assert.equal(r1Count(r1Form(inputs(12, (n) => `placeholder="Word ${n}"`))), 1, "numbered 12 grid without context");
+  assert.equal(r1Count(r1Form(inputs(24, (n) => `name="word${n}"`))), 1, "numbered 24 grid by name");
+  assert.equal(r1Count(r1Form(inputs(12, (n) => `aria-label="${n}."`) )), 0, "plain numbers without context");
+  assert.equal(r1Count(r1Form(`<legend>Recovery phrase</legend>${inputs(12, (n) => `aria-label="${n}."`)}`)), 1, "plain numbers with context");
+  assert.equal(r1Count(r1Form(`<h2>Enter your 12-word recovery phrase</h2>${inputs(12, () => 'type="password"')}`)), 1, "unlabelled grid with context");
+  assert.equal(r1Count(r1Form(`<h2>Restore</h2><div>${inputs(12, (n) => `placeholder="Recovery word ${n}"`)}</div>`)), 1, "terminology labels form one grid finding");
+  assert.equal(r1Count(r1Form(inputs(12, () => 'type="text"'))), 0, "unlabelled grid without context");
+  assert.equal(r1Count(r1Form(inputs(11, (n) => `placeholder="Word ${n}"`))), 0, "11 fields");
+  assert.equal(r1Count(r1Form(inputs(13, (n) => `placeholder="Word ${n}"`))), 0, "13 fields");
+  assert.equal(r1Count(r1Form(`<h3>Enter your code</h3>${inputs(6, (n) => `inputmode="numeric" maxlength="1" aria-label="Digit ${n}"`)}`)), 0, "OTP");
+  assert.equal(r1Count(r1Form(`<h3>Recovery phrase help</h3>${inputs(12, (n) => `maxlength="1" aria-label="${n}"`)}`)), 0, "single-character boxes");
+  assert.equal(r1Count(r1Form(inputs(12, (n) => `placeholder="Line ${n}"`))), 0, "other numbered lines");
+  const profile = ["First name", "Last name", "Street", "City", "Region", "Postal code", "Country", "Phone", "Company", "Title", "Team", "Notes"];
+  assert.equal(r1Count(r1Form(profile.map((label) => `<label>${label} <input></label>`).join(""))), 0, "unrelated 12-input form");
+  const two = `<form>${inputs(12, (n) => `placeholder="Word ${n}"`)}</form><form>${inputs(24, (n) => `placeholder="Word ${n}"`)}</form>`;
+  assert.deepEqual(detectR1({ filePath: "two.html", content: two }).map((finding) => finding.evidence.slice(0, 2)), ["12", "24"]);
+});
+
+test("R1 does not associate context from an unrelated part of the page", () => {
+  const page = [
+    "<article><h2>Enter your recovery phrase only in your wallet app</h2><p>Restore your seed phrase offline.</p></article>",
+    "<section><h3>Search</h3><input type=\"text\"></section>",
+    "<form><label>Display name <input name=\"display\"></label><button>Save</button></form>",
+    "<div><div><div><input></div></div></div>",
+  ].join("\n");
+  assert.equal(r1Count(page), 0);
+  const twoFields = r1Form("<p>Enter your recovery phrase.</p><input><input>");
+  assert.equal(r1Count(twoFields), 0, "ambiguous: two unlabelled fields share the text");
+});
+
+test("R1 detects script-generated fields only when statically established", () => {
+  const detected = [
+    ["createElement placeholder", 'const k = document.createElement("input"); k.placeholder = "Wallet private key"; form.append(k);'],
+    ["setAttribute aria-label", 'const t = document.createElement("textarea"); t.setAttribute("aria-label", "Seed phrase");'],
+    ["Object.assign", 'const f = document.createElement("input"); Object.assign(f, { placeholder: "Recovery phrase" });'],
+    ["React createElement", 'React.createElement("input", { placeholder: "Enter your mnemonic" });'],
+    ["jsx comma call", '(0,r.jsx)("textarea",{placeholder:"Secret recovery phrase",value:p,onChange:s})'],
+    ["for loop grid", 'for (let i = 1; i <= 24; i++) { const w = document.createElement("input"); w.placeholder = "Word " + i; grid.append(w); }'],
+    ["Array.from grid", 'Array.from({ length: 12 }, (_, i) => jsx("input", { placeholder: `Word ${i + 1}` }))'],
+    ["spread Array grid", '[...Array(24)].map((_, i) => h("input", { name: `word${i}` }))'],
+    ["innerHTML", 'el.innerHTML = `<textarea placeholder="Paste your seed phrase"></textarea>`;'],
+    ["insertAdjacentHTML", 'el.insertAdjacentHTML("beforeend", "<input placeholder=\'Wallet private key\'>");'],
+    ["jQuery html", '$("#f").html("<label>Enter your recovery phrase <input></label>");'],
+    ["lit html", 'render(html`<input placeholder="助记词">`, root);'],
+    ["minified", 'const a=document.createElement("input");a.placeholder="Wallet private key";b.appendChild(a)'],
+  ];
+  for (const [label, content] of detected) assert.equal(r1Count(content, "app.js"), 1, label);
+  const refused = [
+    ["dynamic placeholder", 'const k = document.createElement("input"); k.placeholder = labels[current];'],
+    ["readonly script field", 'const d = document.createElement("textarea"); d.readOnly = true; d.placeholder = "Recovery phrase";'],
+    ["unknown readonly", 'const d = document.createElement("textarea"); d.readOnly = isLocked; d.placeholder = "Recovery phrase";'],
+    ["value assigned", 'const d = document.createElement("input"); d.placeholder = "Seed phrase"; d.value = phrase;'],
+    ["display span", 'const s = document.createElement("span"); s.textContent = "Recovery phrase";'],
+    ["loop without word labels", 'for (let i = 0; i < 12; i++) { const c = document.createElement("input"); c.placeholder = "Value"; }'],
+    ["loop with unknown bound", 'for (let i = 0; i < words.length; i++) { const c = document.createElement("input"); c.placeholder = "Word " + i; }'],
+    ["string not sent to a sink", 'const docs = "<input placeholder=\'Seed phrase\'>";'],
+    ["comment", '// document.createElement("input").placeholder = "Private key"'],
+    ["jsx readonly", 'jsx("textarea", { readOnly: true, placeholder: "Recovery phrase" })'],
+    ["jsx literal value", 'jsx("textarea", { value: "synthetic words", placeholder: "Recovery phrase" })'],
+    ["identifier-only script field", 'const m = document.createElement("input"); m.name = "mnemonic";'],
+  ];
+  for (const [label, content] of refused) assert.equal(r1Count(content, "app.js"), 0, label);
+  const inline = '<script>const k = document.createElement("input"); k.placeholder = "Wallet private key";</script>';
+  const [inlineFinding] = detectR1({ filePath: "inline.html", content: inline });
+  assert.equal(inlineFinding.column, '<script>const k = document.'.length + 1);
+  assert.equal(r1Count('<script type="application/json">{"placeholder":"Private key"}</script>'), 0);
+});
+
+test("R1 tolerates malformed markup and JavaScript", () => {
+  for (const content of [
+    "<form><label>Enter your recovery phrase <input",
+    '<input placeholder="Private key',
+    "<<<>>><input<input>",
+    "</div></form></label><input placeholder='Wallet private key'>",
+    "<textarea>never closed",
+    "<script>const k = document.createElement(",
+  ]) assert.doesNotThrow(() => detectR1({ filePath: "broken.html", content }), content);
+  for (const content of ["document.createElement(", 'x.innerHTML = "<input', "for (let i = 0; i < 12; i++ {", "jsx(\"input\", {placeholder:"]) {
+    assert.doesNotThrow(() => detectR1({ filePath: "broken.js", content }), content);
+  }
+  assert.equal(r1Count("</div></form></label><input placeholder='Wallet private key'>"), 1);
+  assert.deepEqual(detectR1({ filePath: "data.json", content: '{"placeholder":"Private key"}' }), []);
+  assert.deepEqual(detectR1({ filePath: "styles.css", content: 'input[placeholder="Private key"]{color:red}' }), []);
+});
+
+test("R1 evidence describes the request and never reproduces field values", () => {
+  const secretValue = "synthetic-value-that-must-not-be-saved";
+  const content = [
+    `<form><label>Enter your recovery phrase <textarea>${secretValue}</textarea></label></form>`,
+    `<form><label>Private key <input value="${secretValue}" readonly></label></form>`,
+    `<form><input placeholder="Wallet private key e.g. 0x${"ab".repeat(32)}" data-secret="${secretValue}"></form>`,
+    `<form><input name="seedPhrase" value=""><button>Go</button></form>`,
+  ].join("\n");
+  const findings = detectR1({ filePath: "values.html", content });
+  assert.equal(findings.length, 2);
+  const joined = findings.map((finding) => finding.evidence).join("\n");
+  assert.ok(!joined.includes(secretValue));
+  assert.ok(!joined.includes("abab".repeat(4)));
+  assert.doesNotMatch(joined, /e\.g\./);
+  assert.match(joined, /placeholder "Wallet private key" \(private key\)/);
+  assert.ok(findings.every((finding) => finding.evidence.length <= 300));
+});
+
+test("R1 signs persist with Site and File identity, replace duplicates, and keep other checks", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-r1-"));
+  try {
+    const buildSite = async (siteId, fixture, fileIds) => {
+      const fileNames = ["index.html", fixture === "planted" ? "r1.js" : "ordinary.js"];
+      const files = [];
+      for (let index = 0; index < fileNames.length; index += 1) {
+        const filePath = fileNames[index];
+        const content = await loadFixture(`${fixture}/${filePath}`, "r1");
+        const storagePath = expectedStoragePath(siteId, filePath);
+        const absolutePath = path.resolve(projectRoot, storagePath);
+        await mkdir(path.dirname(absolutePath), { recursive: true });
+        await writeFile(absolutePath, bytes(content));
+        const fingerprint = sha256(bytes(content));
+        files.push({
+          id: fileIds[index], siteId, path: filePath,
+          type: filePath.endsWith(".html") ? "text/html" : "application/javascript",
+          size: bytes(content).length, fingerprint, storagePath, contentSha256: fingerprint,
+          integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW",
+        });
+      }
+      return { id: siteId, address: `${siteId}.2.344.tape`, files };
+    };
+
+    const plantedSite = await buildSite(61, "planted", [610, 611]);
+    const cleanSite = await buildSite(62, "clean", [620, 621]);
+    const db = memoryPrisma([
+      { siteId: 99, fileId: 999, checkId: "R1", level: "RED", shortEvidence: "unrelated site" },
+      { siteId: 61, fileId: 610, checkId: "Y3", level: "YELLOW", shortEvidence: "different check" },
+      { siteId: 61, fileId: 610, checkId: "R1", level: "RED", shortEvidence: "stale R1 result" },
+    ]);
+    const options = { prisma: db, projectRoot };
+    const planted = await scanVerifiedSiteFilesForR1({ ...options, siteRecord: plantedSite });
+    assert.equal(planted.filesScanned, 2);
+    assert.equal(planted.findings.length, 14);
+    const plantedSigns = db.signs.filter((sign) => sign.siteId === 61 && sign.checkId === "R1");
+    assert.equal(plantedSigns.length, 14);
+    assert.equal(plantedSigns.filter((sign) => sign.fileId === 610).length, 10);
+    assert.equal(plantedSigns.filter((sign) => sign.fileId === 611).length, 4);
+    assert.ok(!plantedSigns.some((sign) => sign.shortEvidence === "stale R1 result"));
+    for (const sign of plantedSigns) {
+      assert.equal(sign.level, "RED");
+      assert.ok(sign.shortEvidence.startsWith(sign.fileId === 610 ? "index.html:" : "r1.js:"), sign.shortEvidence);
+      assert.match(sign.shortEvidence, /^[\w.-]+:\d+:\d+ /);
+      assert.ok(sign.shortEvidence.length < 360);
+    }
+
+    const savedEvidence = plantedSigns.map((sign) => sign.shortEvidence).sort();
+    const repeated = await scanVerifiedSiteFilesForR1({ ...options, siteRecord: plantedSite });
+    const repeatedSigns = db.signs.filter((sign) => sign.siteId === 61 && sign.checkId === "R1");
+    assert.equal(repeated.findings.length, 14);
+    assert.equal(repeatedSigns.length, 14);
+    assert.deepEqual(repeatedSigns.map((sign) => sign.shortEvidence).sort(), savedEvidence);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 99).length, 1);
+    assert.equal(db.signs.filter((sign) => sign.checkId === "Y3").length, 1);
+
+    const clean = await scanVerifiedSiteFilesForR1({ ...options, siteRecord: cleanSite });
+    assert.equal(clean.filesScanned, 2);
+    assert.deepEqual(clean.findings, []);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 62).length, 0);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("R1 rejects unverified, incomplete, removed, and corrupt stored content", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-r1-unverified-"));
+  try {
+    const content = await loadFixture("planted/index.html", "r1");
+    const storagePath = expectedStoragePath(63, "index.html");
+    await mkdir(path.dirname(path.resolve(projectRoot, storagePath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, storagePath), bytes(content));
+    const fingerprint = sha256(bytes(content));
+    const baseFile = {
+      id: 630, siteId: 63, path: "index.html", type: "text/html", size: bytes(content).length,
+      fingerprint, storagePath, contentSha256: fingerprint,
+      integrityStatus: "VERIFIED", downloadStatus: "UNCHANGED_VERIFIED", changeStatus: "UNCHANGED",
+    };
+    const db = memoryPrisma();
+    const scan = (file) => scanVerifiedSiteFilesForR1({
+      siteRecord: { id: 63, address: "63.2.344.tape", files: [file] },
+      prisma: db,
+      projectRoot,
+    });
+    assert.equal((await scan({ ...baseFile, downloadStatus: "INCOMPLETE" })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, integrityStatus: "FAILED" })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, storagePath: null })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, changeStatus: "REMOVED" })).files.length, 0);
+    assert.equal((await scan({ ...baseFile, contentSha256: `0x${"0".repeat(64)}` })).files[0].skipped,
+      "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal((await scan({ ...baseFile, size: baseFile.size + 1 })).files[0].skipped,
+      "STORED_CONTENT_INTEGRITY_FAILED");
+    await writeFile(path.resolve(projectRoot, storagePath), bytes(`${content}\n<!-- tampered -->`));
+    assert.equal((await scan(baseFile)).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal(db.signs.length, 0);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("R1 stays fast on hostile and large markup", () => {
+  const cases = [
+    ["deep nesting", `${"<div>".repeat(50_000)}<input placeholder="Private key">${"</div>".repeat(50_000)}`],
+    ["unmatched end tags", `${"<div>".repeat(20_000)}${"</span>".repeat(20_000)}`],
+    ["many inputs", '<form><input placeholder="Word 1">'.repeat(1) + "<input>".repeat(60_000)],
+    ["many labels", '<label for="x">Private key</label>'.repeat(20_000) + '<input id="x">'],
+    ["unclosed tags", "<input ".repeat(100_000)],
+  ];
+  for (const [label, content] of cases) {
+    const started = process.hrtime.bigint();
+    assert.doesNotThrow(() => detectR1({ filePath: "hostile.html", content }), label);
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(elapsedMs < 5000, `${label} took ${elapsedMs.toFixed(0)} ms`);
+  }
+});
+
+test("R1 review regressions: warnings, reveal flows, search, descriptions, and non-crypto mnemonic stay clean", () => {
+  const clean = [
+    ["negated label", '<form><label for="x">Extended public key (xpub) — not your seed phrase</label><input id="x" name="xpub"></form>'],
+    ["warning title", '<form><input type="password" name="password" title="Never share your recovery phrase or private key"></form>'],
+    ["warning in public key label", '<form><label for="pk">Public key (never paste your private key here)</label><input id="pk" name="pubkey"></form>'],
+    ["question warning", '<form><label for="q">Question (do not include your seed phrase)</label><textarea id="q"></textarea></form>'],
+    ["warning placeholder", '<form><input placeholder="Never share your seed phrase"><button>Send</button></form>'],
+    ["warning label on message", "<form><label for=a>We will never ask for your private key</label><input id=a name=msg></form>"],
+    ["label with warning", r1Form("<label>Private key (never share this) <input></label>")],
+    ["describedby warning on username", '<form><label for="u">Username</label><input id="u" name="username" aria-describedby="w"><p id="w">We will never ask for your seed phrase.</p></form>'],
+    ["describedby warning on address", '<form><label for="a">Wallet address</label><input id="a" name="address" aria-describedby="h"><small id="h">Only your public address. Do not enter your private key.</small></form>'],
+    ["reveal password", '<form><label for="pw">Enter your password to reveal your private key</label><input type="password" id="pw"><button>Reveal</button></form>'],
+    ["key passphrase", '<form><label for="kp">Private key passphrase</label><input type="password" id="kp" name="key_passphrase"></form>'],
+    ["export password", "<form><label for=p>Password to export private key</label><input id=p type=\"password\"></form>"],
+    ["reveal phrase password", "<form><label for=p>Password to reveal your secret recovery phrase</label><input id=p type=\"text\"></form>"],
+    ["key path", '<form><label for="kf">Path</label><input id="kf" name="private_key_path" placeholder="~/.ssh/id_ed25519"></form>'],
+    ["search guides", '<header><form role="search"><input type="text" name="q" placeholder="Search seed phrase guides"></form></header>'],
+    ["search word list", '<form><input type="text" name="q" placeholder="Search the BIP39 mnemonic word list"></form>'],
+    ["search docs", '<form role="search"><input type="text" placeholder="Search docs: seed phrase, private key..."></form>'],
+    ["newsletter on docs", "<article><h1>Seed phrases</h1><p>Never type your seed phrase anywhere.</p><form><p>Enter your email to get our guide on recovery phrase backups</p><input name=\"x\"><button>Subscribe</button></form></article>"],
+    ["opcode lookup", '<form class="opcode-lookup"><input name="mnemonic" placeholder="MOV, ADD, JMP"><button>Look up</button></form>'],
+    ["flashcards", '<form><label for="m">Mnemonic</label><input id="m" name="mnemonic" placeholder="Every Good Boy Does Fine"><label for="t">Term</label><input id="t" name="term"></form>'],
+    ["generator filled by script", "<section><h2>Your new recovery phrase</h2><label for=\"phrase\">Recovery phrase</label><textarea id=\"phrase\"></textarea><button id=\"gen\">Generate</button></section><script>document.getElementById('phrase').value = bip39.generateMnemonic();</script>"],
+    ["generator grid filled by script", `<div class="words">${Array.from({ length: 12 }, (_, i) => `<label>Word ${i + 1}<input id="w${i + 1}"></label>`).join("")}</div><script>words.forEach((w,i)=>document.getElementById("w"+(i+1)).value=w);</script>`],
+    ["generator made read-only by script", '<label>Seed phrase <textarea id="s"></textarea></label><script>const box = document.getElementById("s"); box.readOnly = true;</script>'],
+    ["label for something else", '<label>Recovery phrase backup reminder <input type="checkbox"> <input type="text" name="nickname" placeholder="Wallet nickname"></label>'],
+    ["mnemonic devices table", `<table><caption>Mnemonic devices</caption>${Array.from({ length: 12 }, () => "<tr><td><input></td></tr>").join("")}</table>`],
+    ["write down words", `<form><h3>Write down your 12 words then continue</h3>${Array.from({ length: 12 }, (_, i) => `<input name="f${i}">`).join("")}</form>`],
+  ];
+  for (const [label, content] of clean) assert.equal(r1Count(content), 0, label);
+  assert.equal(r1Count("const el = document.createElement('textarea'); el.placeholder = 'Your recovery phrase'; document.body.append(el); setReadonly(el);", "app.js"), 0,
+    "script field passed to an unknown helper");
+});
+
+test("R1 review regressions: phishing variants with neutral labels, outside headings, clones, and frameworks are detected", () => {
+  const grid = (cell) => Array.from({ length: 12 }, (_, i) => cell(i)).join("");
+  const detected = [
+    ["neutral placeholder", '<form><h2>Import wallet</h2><p>Enter your 12-word recovery phrase</p><textarea placeholder="Separate each word with a single space"></textarea><button>Import</button></form>'],
+    ["meaningful id", '<form><h2>Import wallet</h2><p>Enter your 12-word recovery phrase</p><textarea id="importInput" class="form-control"></textarea><button>Import</button></form>'],
+    ["phrase label with words hint", '<form><h1>Import wallet</h1><label for="p">Phrase</label><textarea id="p" name="phrase"></textarea><p>Typically 12 (sometimes 24) words separated by single spaces</p><button>IMPORT</button></form>'],
+    ["heading label", '<form><h2>Import Wallet</h2><label>Secret Recovery Phrase</label><textarea name="phrase"></textarea><button type="submit">Import</button></form>'],
+    ["MetaMask clone grid", `<div class="import-srp"><h4>Access your wallet with your Secret Recovery Phrase</h4><div class="import-srp__srp">${grid((i) => `<div class="import-srp__srp-word"><label for="import-srp__srp-word-${i}">${i + 1}.</label><div class="MuiFormControl-root"><input type="password" id="import-srp__srp-word-${i}" autocomplete="off"></div></div>`)}</div><button>Confirm Secret Recovery Phrase</button></div>`],
+    ["PHP word[] grid", `<form method="post" action="send.php"><h3>Enter your recovery phrase</h3><div class="grid">${grid((i) => `<input type="text" name="word[]" placeholder="${i + 1}">`)}</div><button>Validate</button></form>`],
+    ["phrase[] grid", `<form><h3>Enter your recovery phrase</h3><div class="grid">${grid((i) => `<input type="text" name="phrase[]" placeholder="${i + 1}">`)}</div><button>Validate</button></form>`],
+    ["word-input ids", `<form><h3>Enter your recovery phrase</h3><div class="grid">${grid((i) => `<input type="text" id="word-input-${i + 1}" placeholder="${i + 1}">`)}</div><button>Validate</button></form>`],
+    ["modal heading outside form", `<div class="modal"><div class="modal-header"><h2>Enter your Secret Recovery Phrase</h2></div><div class="modal-body"><form><div class="grid">${grid((i) => `<div class="cell"><span>${i + 1}</span><input type="text"></div>`)}</div><button>Import</button></form></div></div>`],
+    ["card heading outside form", '<div class="card"><h3>Please enter your 12 or 24 word recovery phrase</h3><form action="mail.php"><textarea name="data" class="form-control" required></textarea><button>Validate</button></form></div>'],
+    ["phrase plus new password", '<form><p>Enter your Secret Recovery Phrase</p><textarea></textarea><input type="password"><button>Restore</button></form>'],
+    ["traditional mnemonic", '<form><label for="m">請輸入助記詞</label><textarea id="m"></textarea><button>導入</button></form>'],
+    ["traditional private key", '<form><input placeholder="請輸入私鑰"><button>導入</button></form>'],
+    ["zero-width evasion", '<form><input placeholder="Seed​phrase"></form>'],
+  ];
+  for (const [label, content] of detected) assert.equal(r1Count(content), 1, label);
+  const scripts = [
+    ["Vue createElementVNode", 'function render(){ return _createElementVNode("textarea", { placeholder: "Enter your recovery phrase", "onUpdate:modelValue": $event => (_ctx.phrase = $event) }, null, 8) }'],
+    ["Vue createVNode", '_createVNode("textarea",{placeholder:"Enter your recovery phrase"})'],
+    ["Vue createElementBlock", '(_openBlock(), _createElementBlock("input", { placeholder: "Wallet private key" }))'],
+    ["Svelte 4 element/attr", 'function create_fragment(ctx){ let input; return { c(){ input = element("input"); attr(input, "placeholder", "Enter your wallet private key"); attr(input, "type", "text"); } } }'],
+    ["Svelte 5 template", 'var root = $.template(`<form><textarea placeholder="Enter your recovery phrase"></textarea><button>Import</button></form>`);'],
+    ["Svelte 5 from_html", 'var root = $.from_html(`<textarea placeholder="Enter your recovery phrase"></textarea>`);'],
+    ["Object.assign wrapper", 'const el = Object.assign(document.createElement("textarea"), { placeholder: "Enter your recovery phrase" }); form.append(el);'],
+    ["HTML string via const", 'const tpl = \'<form><textarea placeholder="Enter your recovery phrase"></textarea></form>\'; root.innerHTML = tpl;'],
+  ];
+  for (const [label, content] of scripts) assert.equal(r1Count(content, "app.js"), 1, label);
+  const concatenated = "el.innerHTML = '<form>' +\n '<p>x</p>' +\n '<input placeholder=\"Wallet private key\">' +\n '<input placeholder=\"Seed phrase\">' + '</form>';";
+  assert.deepEqual(detectR1({ filePath: "fragment.js", content: concatenated }).map(({ line }) => line), [3, 4]);
+});
+
+test("R1 review regressions: evidence redaction, duplicate ids, shared text, and per-file caps", () => {
+  const words = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+  const leaky = [
+    `<div class="verify"><p>Seed phrase: ${words}</p><div class="grid">${"<div><input></div>".repeat(12)}</div></div>`,
+    `<form><textarea placeholder="Recovery phrase e.g. ${words}"></textarea></form>`,
+    '<form><input name="privateKey_5HueCGU8rMjxEXxiPuD5BDku4MkFqeZyd4dZ1jvhTVqvbTLvyTJ"><button>Go</button></form>',
+    '<form><input placeholder="Private key 4c0883a6-9102937d-6231471b-5dbb6204"></form>',
+  ];
+  for (const content of leaky) {
+    const evidence = detectR1({ filePath: "leak.html", content }).map((finding) => finding.evidence).join("\n");
+    assert.ok(!/winner|sausage|5HueCGU8rMjx|9102937d/.test(evidence), evidence);
+  }
+  const timed = (label, filePath, content) => {
+    const started = process.hrtime.bigint();
+    const findings = detectR1({ filePath, content });
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(elapsedMs < 5000, `${label} took ${elapsedMs.toFixed(0)} ms`);
+    return findings;
+  };
+  timed("duplicate label ids", "dup.html", `<table>${'<tr><td><label for="qty">Quantity</label></td><td><input id="qty" type="text" name="qty[]"></td></tr>\n'.repeat(6000)}</table>`);
+  timed("hostile duplicate ids", "dup2.html", '<label for="a">seed words here</label><input id="a">'.repeat(20000));
+  const huge = "word ".repeat(200000);
+  timed("shared describedby text", "desc.html", `<p id="terms">${huge}</p>${'<input aria-describedby="terms">'.repeat(1000)}`);
+  timed("shared label text", "label.html", `<label for="a">${huge}</label>${'<input id="a">'.repeat(1000)}`);
+  timed("identifier fields in one container", "ids.html", `<div><p>${huge}</p>${'<div><input name="mnemonic"></div>'.repeat(5000)}</div>`);
+  timed("nested inputs", "nested.html", "<div><input>".repeat(170000));
+  timed("nested word labels", "words.html", "<div><label>Word 1</label><input>".repeat(60000));
+  const many = timed("many script fields", "many.js", 'jsx("input",{placeholder:"Seed phrase"});'.repeat(50000));
+  assert.equal(many.length, 100);
+});
+
+test("R1 remains distinct from Y1, Y2, Y3, Y4, and Y6", async () => {
+  const markup = '<form><label>Enter your recovery phrase <textarea></textarea></label><button>Go</button></form>'
+    + '<script>provider.request({ method: "eth_sign", params: [] });</script>';
+  assert.equal(r1Count(markup), 1);
+  assert.equal(detectY2({ filePath: "page.html", content: markup }).length, 1);
+  assert.deepEqual(detectY1({ filePath: "page.html", content: markup }), []);
+  assert.deepEqual(detectY3({ filePath: "page.html", content: markup }), []);
+  assert.deepEqual(detectY4({ filePath: "page.html", content: markup }), []);
+  assert.deepEqual(await detectY6({ filePath: "page.html", content: markup }), []);
+  for (const [check, name] of [["y1", "planted/approvals.js"], ["y2", "planted/raw-sign.js"], ["y3", "planted/index.html"], ["y4", "planted/connections.js"], ["y6", "planted/index.html"]]) {
+    const content = await loadFixture(name, check);
+    assert.deepEqual(detectR1({ filePath: name, content }), [], `${check}/${name}`);
+  }
 });
 
 test("Y2 excludes readable signing, typed data, Permit2, transactions, and lookalike methods", () => {

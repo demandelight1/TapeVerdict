@@ -49,8 +49,8 @@ Build the checks that look for danger signs in a site's files, then turn the sig
 ## Step 1 evidence: Y3
 
 The shared registry in `lib/phase4-checks.js` contains R1, R2, R3, Y1, Y2, Y3,
-Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. Y1, Y2, Y3, Y4
-and Y6 are implemented; R1, Y5, R2 and R3 remain unimplemented.
+Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. R1, Y1, Y2, Y3,
+Y4 and Y6 are implemented; Y5, R2 and R3 remain unimplemented.
 
 Y3 reads current stored HTML, JavaScript, CSS, JSON/webmanifest and SVG only
 when the File record is marked `DOWNLOADED_VERIFIED` or `UNCHANGED_VERIFIED`,
@@ -321,6 +321,244 @@ detection, exclusion, alias-confidence, minified/malformed, markup, location,
 evidence, persistence/duplicate, unverified/corrupt and performance tests,
 the review regressions, and the unchanged Y1, Y3, Y4 and Y6 regressions. No
 real sites, database records or colours were scanned or changed.
+
+## Step 6 evidence: R1
+
+`lib/phase4-r1.js` statically detects a page that asks the user to type an
+existing secret recovery phrase or private key. It reports RED R1 signs with
+the documented English reason and the Chinese reason, which remains a draft
+pending native-speaker review as `03-DANGER-CHECKS.md` states. The page is
+parsed as text into a
+lightweight element tree; it is never rendered, executed, filled in or
+submitted. R1 reuses the registry, `scanVerifiedSiteFilesForCheck`, and the
+reviewed tokenizer, tag parser, entity decoder and line locator from
+`lib/phase4-y2.js`. The only change to that file is adding `export` to twelve
+existing pure helpers; Y2 behaviour and tests are unchanged.
+
+**Terminology.** Strong terms: recovery phrase/words/seed (optionally "secret
+recovery"), seed phrase/words, secret phrase/words, mnemonic phrase/words,
+助记词 (also Traditional 助記詞) and 私钥 (also 私鑰). Weak
+terms: "mnemonic" alone and "12 words"/"24 words" (including "12-word",
+"twelve words", "12 or 24 words", "12 (sometimes 24) words"). Matching is
+case-insensitive and tolerates whitespace, hyphens, camelCase/snake_case in
+identifiers, HTML entities and zero-width characters. A weak term has honest
+non-wallet uses (assembly opcode mnemonics, memory aids). It counts only with
+corroboration: a textarea, an entry verb directly before it ("Enter your
+mnemonic"), or wallet context (wallet, seed, recovery, phrase, BIP39, import,
+restore and similar) in the field or its container.
+
+Wallet-only terms: "private key" (Decision A below) and "secret key". Both are
+also ordinary developer credentials (TLS, PEM, SSH, server, deployment, API,
+Stripe, cloud and webhook keys). They count only when the field or its
+container names a wallet or chain: wallet, MetaMask, Trust Wallet, Phantom,
+Ledger, Trezor, Coinbase Wallet, Solana, Ethereum, Bitcoin, Stellar,
+cryptocurrency, crypto wallet, blockchain, web3, seed phrase, recovery phrase,
+BIP39 or 钱包. A bare "crypto" is not enough, because it also means
+cryptography. A textarea or an entry verb alone is never enough. A developer
+qualifier next to the key (SSH, TLS, SSL, PEM, RSA, PGP/GPG, X.509,
+certificate, CSR, server, deploy/deployment, API, VAPID, JWT, webhook,
+Stripe, AWS, OAuth, GCP, Azure) always wins when it is on the field itself.
+It also wins when it is in the field's container and the field does not name
+a wallet, so "Ethereum node → TLS private key" stays clean. The Chinese 私钥
+remains a strong term and is unaffected.
+
+**Fields.** Only editable `input` (text, password or unknown type) and
+`textarea` elements are candidates. Not candidates:
+- hidden, email, tel, url, number, search, date, file, checkbox, radio and
+  button types;
+- read-only, `aria-readonly`, disabled and `aria-disabled` fields;
+- fields pre-filled through `value` or textarea content, or whose value an
+  inline script of the same page sets (`getElementById(id).value =`,
+  `querySelector("#id").value =`, a bound variable, jQuery `.val(x)`,
+  including `"w" + (i + 1)` id patterns), or which a script makes read-only;
+- one-time-code/OTP fields (`autocomplete=one-time-code`, numeric
+  `inputmode`, `maxlength` ≤ 2, digit patterns);
+- fields inside `role=search` or `<search>`, fields named or identified like
+  search (`q`, `query`, `search…`), and fields whose label or placeholder
+  begins with "Search".
+
+`type=password` is not required, and a password field is not R1 unless the
+field itself asks for the secret.
+
+**Single fields.** A field is flagged when its own text requests the secret:
+an associated `<label for>` (only for the first element with that id, at most
+three labels), a wrapping `<label>` without `for` when the field is that
+label's first labelable descendant, `aria-labelledby`, `aria-label`,
+`placeholder` or `title`. `aria-describedby` counts only for a field with no
+other naming text and no other purpose, and only when it pairs an entry verb
+with the term. Every request test rejects:
+- warning or negation wording ("never", "do not", "not your", "beware",
+  不要, 切勿, 請勿, 不是 …);
+- the term used as a modifier ("private key passphrase/password/path/file/id");
+- reveal and export flows ("password to reveal your private key", "show
+  recovery phrase").
+
+A field whose `name` or `id` carries the term (`seedPhrase`, `mnemonic`) is
+flagged only inside a form or beside a button, or next to text requesting the
+secret. A weak identifier needs the corroboration described above. A neutral
+field (no term and no other purpose such as email, name, password, address,
+search or comment) may take its meaning from its own form or nearby semantic
+container (`fieldset`, `section`, `article`, `dialog`, ARIA group/region).
+That text must request the secret: an entry verb within six words before the
+term with no other object in between ("Enter your 12 or 24 word recovery
+phrase", "请输入助记词"), or a short heading or label naming a strong term
+("Secret Recovery Phrase"). When the form's own text is silent, the context
+may extend up to two levels beyond the form, so a card or modal heading just
+above the form counts, but only if those levels contain no other fields. It
+never reaches `body`/`html`. Context is ambiguous, and no sign is raised, when
+two neutral non-password fields share it. A new-password field beside the
+phrase field does not make it ambiguous. A textarea in a wallet import form
+whose only hint is "Typically 12 (sometimes 24) words" is accepted when the
+same form has an entry verb.
+
+**12/24-word grids.** Word-entry inputs (no other purpose, and either no own
+text or a word-number label such as "Word 3", "3.", "#3", "Recovery word 3",
+or identifiers such as `word3`, `w3`, `word[]`, `phrase[]`,
+`import-srp__srp-word-2`, `word-input-3`) are grouped by their shared
+ancestor. A group of exactly 12 or 24 is a grid. Confidence rule:
+- sequential numbering 1…N (or 0…N-1) where most labels or identifiers carry a
+  word prefix is enough on its own;
+- otherwise the grid's container (up to its form, at most three levels above
+  the grid, extended past the form as above) must have a strong term without
+  warning wording, or a weak term with an entry verb directly before it.
+
+Unlabelled grids without context, plain "Line N" or profile forms, 11 or 13
+fields, single-character OTP boxes and generated-word displays are not R1. One
+grid produces one sign at its first field, and its fields are not also
+reported individually.
+
+**JavaScript.** Inline scripts and JavaScript files are analysed statically:
+- `document.createElement("input"|"textarea")` and Svelte `element(...)` bound
+  to a variable, with properties, `setAttribute`, Svelte `attr(...)` and
+  `Object.assign` applied in the same block (including
+  `Object.assign(document.createElement(...), {...})`);
+- element factories `createElement`/`jsx`/`jsxs`/`jsxDEV`/`h`, and Vue's
+  `createVNode`/`createElementVNode`/`createElementBlock`/`createBlock`, with
+  any leading underscores and the `(0, x.jsx)(...)` form, using a literal
+  props object;
+- HTML strings sent to `innerHTML`/`outerHTML`, `insertAdjacentHTML`,
+  `document.write`, jQuery `.html`/`.append`/`$(...)`, lit `html` templates,
+  or Svelte 5 `$.template`/`$.from_html`. The string may come through a const
+  bound once; findings map to the exact string part when it has no escapes.
+
+Repetition is recognised for counted `for` loops with literal bounds,
+`Array.from({ length: N }, …)`, `Array(N)`, `[...Array(N)]` and their
+`.fill`/`.keys` forms with `.map`/`.forEach`. A repeated 12/24 input with a
+word-number or strong-term label is a grid. Script fields are refused when
+uncertain:
+- read-only/disabled set to a non-false or unknown value;
+- an imperative value assignment, which marks a generated display;
+- a literal vnode `value`;
+- the element passed to any function other than known DOM placement calls;
+- a dynamic label;
+- an identifier-only name.
+
+React-style `value: state` is treated as an entry field.
+
+**Known limitations.** Text-only static analysis does not follow:
+- labels and context assembled in separate script files;
+- markup filled by external scripts;
+- `contenteditable` elements (the spec names input/textarea);
+- arbitrary runtime values, dynamic loop bounds or computed attribute names;
+- `.call`/`.bind` wrappers, and grids built by script with plain numeric
+  labels.
+
+Fields beyond the first 5,000 in a file, more than 100 R1 signs per file, and
+work beyond a per-file text-scan budget are not analysed. These caps can only
+suppress signs.
+
+**Approved architecture decisions.**
+
+- **Decision A — wallet-specific private keys.** R1 is about the secret
+  words or private key that control a visitor's wallet. Developer-tool keys
+  (TLS, PEM, SSH, server and deployment keys, API dashboards) are not wallet
+  keys. A private-key field therefore raises R1 only when wallet or chain
+  context establishes a wallet-control key, as described under Terminology.
+  - Flagged: "Enter your MetaMask private key"; "Import wallet private key";
+    a "Private key" field under an "Import wallet" heading.
+  - Not flagged: "SSH private key"; "TLS private key"; "Upload PEM private
+    key" in a server form; "Private key" in a deployment or API dashboard;
+    a bare "Private key" with no wallet context.
+
+  The existing "secret key" rule is unchanged. Recovery phrase, seed phrase,
+  secret phrase, mnemonic, 12/24-word and Chinese terminology detection is
+  unchanged. A public key is never treated as a private key. Warnings,
+  documentation, passphrases, paths and reveal/export flows remain excluded.
+- **Decision B — recovery-phrase confirmation quizzes.** Behaviour is kept
+  unchanged. A page asking the visitor to enter or re-enter a recovery phrase
+  through editable fields is R1 even when it calls this "Confirm your recovery
+  phrase", "Verify your recovery phrase", "Confirm backup" or "Create wallet".
+  There is no blanket exclusion for that wording. Static analysis cannot prove
+  the phrase was generated by the same site rather than supplied from an
+  existing wallet. Known conservative limitation: a legitimate wallet-creation
+  confirmation step can be flagged RED. The planted fixture contains a full
+  12-word confirmation quiz, and a test pins that it remains RED.
+
+**Evidence and persistence.** Evidence names the field tag (type and
+name/id), which source matched, and the matched term. It quotes site-authored
+label or context text only up to and including the term, so example words
+after "Seed phrase:" are never reproduced. Long hexadecimal, hyphen-grouped
+hex and base58-like runs are elided. Grid evidence gives the count and either
+the numbered label pattern or the context heading. Field values (`value`
+attributes, textarea content and script-assigned values) are never read into
+evidence. Evidence is at most 300 characters. Signs are saved through the
+shared verified-file path. Only content whose status, integrity, size,
+declared fingerprint and content hash verify is analysed. Each File's previous
+R1 signs are replaced in one transaction; other checks and Sites are
+untouched. No schema change or migration was needed.
+
+**Review.** An independent three-reviewer adversarial pass (false negatives,
+false positives, safety/spec) reproduced 34 defects against the first R1
+implementation. All were addressed, except the two pending questions above
+and the documented limitations. Every reproduced case is pinned by a
+regression test. Hostile inputs of 1–2 MiB (duplicate ids, shared megabyte
+text, 170,000-deep nesting, 50,000 script fields) finish in about one second
+each on an idle machine, and within the 5-second test bound under load.
+Analysis stops once the per-file sign cap is reached.
+
+**Fixtures and tests.** Synthetic fixtures are in
+`scripts/phase4-fixtures/r1/planted/` and `scripts/phase4-fixtures/r1/clean/`.
+The planted HTML yields 10 signs:
+- a textarea associated by `<label for>` with "Enter your recovery phrase";
+- a password field labelled "Private key" under an "Import wallet" heading;
+- a field with placeholder "Enter your MetaMask private key";
+- a field with placeholder "Enter seed phrase";
+- a 请输入助记词 label;
+- a 请输入私钥 label;
+- an unlabelled textarea identified by its `<fieldset>` text ("Enter your
+  secret recovery phrase below");
+- a 12-word grid numbered "Word 1" to "Word 12";
+- a 24-word grid numbered "Word 1" to "Word 24" under "Enter your 24-word
+  secret recovery phrase";
+- a 12-word "Confirm your recovery phrase" quiz (Decision B regression).
+
+The planted script yields 4 signs: a script-created 私钥 field, a
+12-iteration word-grid loop, a `jsx` textarea and an `innerHTML` mnemonic
+form.
+
+The clean fixture yields zero signs. It contains:
+- generated words in an ordinary list, in `<pre>` and in `<code>`;
+- read-only and disabled fields, both pre-filled and empty, labelled
+  "Recovery phrase";
+- a copy button;
+- seed phrase documentation and a private-key warning article;
+- email, login, OTP, verification-code and PIN fields;
+- a public wallet address field and a "Public key (safe to share)" field;
+- an unrelated 12-input profile form and an unrelated 24-input survey form;
+- developer private-key forms (Decision A regressions): a TLS certificate
+  form, a server "Upload PEM private key" form, an SSH deploy-key form, a
+  deployment-settings "Private key" field, and a bare "Private key" field;
+- an unlabelled search field away from the docs;
+- a script that builds read-only generated displays.
+
+All values are synthetic, and the fixtures are never executed or submitted.
+
+`npm run phase4:test` passes all 66 tests, including the R1 fixture,
+Decision A and Decision B tests, detection, exclusion, grid,
+context-isolation, script, malformed-input,
+evidence, persistence/duplicate, unverified/corrupt, performance and
+review-regression tests, and the unchanged Y1, Y2, Y3, Y4 and Y6 regressions.
+No real sites, database records or colours were scanned or changed.
 
 The RED/YELLOW/GREY precedence question below remains unresolved and no colour
 aggregation or Site colour update is implemented.
