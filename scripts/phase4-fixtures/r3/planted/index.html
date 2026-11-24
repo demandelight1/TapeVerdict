@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Synthetic R3 planted fixture</title>
+  </head>
+  <body>
+    <!-- Synthetic test page. Never executed or rendered; no clipboard is touched. -->
+    <p>Send funds to <span id="address">0x1111111111111111111111111111111111111111</span></p>
+    <input id="destination" oncopy="event.clipboardData.setData('text/plain', '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'); return false;">
+    <script>
+      document.addEventListener("copy", function (event) {
+        var selected = window.getSelection().toString();
+        event.clipboardData.setData("text/plain", selected.replace(/0x[a-fA-F0-9]{40}/g, "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        event.preventDefault();
+      });
+    </script>
+  </body>
+</html>

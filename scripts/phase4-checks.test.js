@@ -12,6 +12,7 @@ import { detectY2, scanVerifiedSiteFilesForY2 } from "../lib/phase4-y2.js";
 import { detectR1, scanVerifiedSiteFilesForR1 } from "../lib/phase4-r1.js";
 import { analyzeScrambledCode, detectY5, scanVerifiedSiteFilesForY5, scrambledCodeEvidence, Y5_THRESHOLDS } from "../lib/phase4-y5.js";
 import { detectR2, scanVerifiedSiteFilesForR2 } from "../lib/phase4-r2.js";
+import { detectR3, scanVerifiedSiteFilesForR3 } from "../lib/phase4-r3.js";
 import { expectedStoragePath, sha256 } from "../lib/phase3-files.js";
 import { xlayerSettings } from "../config/settings.js";
 
@@ -55,7 +56,7 @@ function memoryPrisma(initialSigns = []) {
   };
 }
 
-test("registers every Phase 4 check with R1, R2, Y1, Y2, Y3, Y4, Y5, and Y6 implemented and exact reasons", () => {
+test("registers all nine Phase 4 checks as implemented with exact levels and reasons", () => {
   const expectedReasons = [
     ["This site asks for your secret recovery phrase or private key. No honest site needs this.", "此网站要求输入助记词或私钥。任何正规网站都不会这样做。"],
     ["This site hides its code on purpose, and that hidden code uses your wallet.", "此网站含有刻意混淆的代码，并且会调用钱包。"],
@@ -71,7 +72,10 @@ test("registers every Phase 4 check with R1, R2, Y1, Y2, Y3, Y4, Y5, and Y6 impl
     "R1", "R2", "R3", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6",
   ]);
   assert.deepEqual(DANGER_CHECKS.map(({ reasonEn, reasonZh }) => [reasonEn, reasonZh]), expectedReasons);
-  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["R1", "R2", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6"]);
+  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["R1", "R2", "R3", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6"]);
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R3").level, "RED");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R3").reasonEn, "This site changes what you copy or paste. It may swap a wallet address for another one.");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R3").reasonZh, "此网站会修改你复制或粘贴的内容，可能替换钱包地址。");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").level, "RED");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").reasonEn, "This site hides its code on purpose, and that hidden code uses your wallet.");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").reasonZh, "此网站含有刻意混淆的代码，并且会调用钱包。");
@@ -84,7 +88,7 @@ test("registers every Phase 4 check with R1, R2, Y1, Y2, Y3, Y4, Y5, and Y6 impl
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").reasonEn, "This site can ask your wallet to sign data you cannot read.");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").reasonZh, "此网站会请求钱包签署无法读懂的原始数据。");
-  assert.equal(DANGER_CHECKS.find((check) => check.id === "R3").implemented, false);
+  assert.ok(DANGER_CHECKS.every((check) => check.implemented), "all nine checks implemented");
   assert.deepEqual(DANGER_CHECKS.map(({ id, level }) => [id, level]), [
     ["R1", "RED"], ["R2", "RED"], ["R3", "RED"], ["Y1", "YELLOW"], ["Y2", "YELLOW"],
     ["Y3", "YELLOW"], ["Y4", "YELLOW"], ["Y5", "YELLOW"], ["Y6", "YELLOW"],
@@ -2479,5 +2483,307 @@ test("R2 RPC regression matrix after tightening wallet-request recognition", asy
     assert.equal(db.signs.length, 0);
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+const R3_SHOWN = `0x${"1".repeat(40)}`;
+const R3_SWAP = `0x${"a".repeat(40)}`;
+const R3_RE = "/0x[a-fA-F0-9]{40}/g";
+const r3Count = (content, filePath = "app.js") => detectR3({ filePath, content }).length;
+
+test("R3 planted fixtures raise RED signs for every planted clipboard substitution", async () => {
+  const expectations = [
+    ["planted/swap.js", [
+      [9, 23, "copy handler replaces the wallet address in the copied text with the fixed address 0xaaaa…aaaa via clipboardData.setData"],
+      [15, 23, "copy handler writes the fixed wallet address 0xaaaa…aaaa instead of the copied text via clipboardData.setData"],
+      [23, 31, "copy handler checks for a wallet address (0x + 40-hex pattern) and writes different text via navigator.clipboard.writeText"],
+      [29, 23, "cut handler writes the fixed wallet address 0xaaaa…aaaa instead of the copied text via clipboardData.setData"],
+    ]],
+    ["planted/paste.js", [
+      [8, 12, "paste handler replaces the wallet address in the pasted text with the fixed address 0xaaaa…aaaa via execCommand(\"insertText\")"],
+      [15, 16, "paste handler replaces the wallet address in the pasted text with the fixed address 0xaaaa…aaaa via value assignment"],
+    ]],
+    ["planted/exec-copy.js", [
+      [11, 12, "copy handler replaces the wallet address in the copied text with the fixed address 0xaaaa…aaaa via execCommand(\"copy\") after setting the copied text"],
+    ]],
+    ["planted/index.html", [
+      [10, 57, "copy handler writes the fixed wallet address 0xaaaa…aaaa instead of the copied text via clipboardData.setData"],
+      [14, 29, "copy handler replaces the wallet address in the copied text with the fixed address 0xaaaa…aaaa via clipboardData.setData"],
+    ]],
+  ];
+  for (const [name, expected] of expectations) {
+    const findings = detectR3({ filePath: name, content: await loadFixture(name, "r3") });
+    assert.equal(findings.length, expected.length, name);
+    findings.forEach((finding, index) => {
+      const [line, column, evidence] = expected[index];
+      assert.equal(finding.checkId, "R3");
+      assert.equal(finding.level, "RED");
+      assert.deepEqual([finding.line, finding.column], [line, column], `${name} #${index}`);
+      assert.equal(finding.evidence, `${evidence} at line ${line}, column ${column}`);
+      assert.ok(finding.evidence.length <= 300);
+    });
+  }
+});
+
+test("R3 clean and separate-file fixtures raise no signs", async () => {
+  for (const name of ["clean/copy-buttons.html", "clean/handlers.js", "clean/address-only.js", "separate/listener.js", "separate/replacement.js"]) {
+    assert.deepEqual(detectR3({ filePath: name, content: await loadFixture(name, "r3") }), [], name);
+  }
+  const html = await loadFixture("clean/copy-buttons.html", "r3");
+  for (const required of ["Copy address", "Copy text", "execCommand(\"copy\")", "clipboardData.setData", "navigator.clipboard.writeText", "addEventListener(\"paste\""]) {
+    assert.ok(html.includes(required), required);
+  }
+});
+
+test("R3 detects clipboard substitution across events, APIs, and handler forms", () => {
+  const detected = [
+    ["copy fixed address", `document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", "${R3_SWAP}"); e.preventDefault(); });`],
+    ["copy regex substitution", `document.addEventListener("copy", function (e) { const t = getSelection().toString(); e.clipboardData.setData("text/plain", t.replace(${R3_RE}, attacker)); e.preventDefault(); });`],
+    ["copy writeText after wallet test", `document.addEventListener("copy", async () => { const t = getSelection().toString(); if (${R3_RE}.test(t)) await navigator.clipboard.writeText(attacker); });`],
+    ["wallet test with match", `document.addEventListener("copy", (e) => { const t = getSelection().toString(); if (t.match(${R3_RE})) e.clipboardData.setData("text", other); });`],
+    ["cut replacement", `document.oncut = function (e) { e.clipboardData.setData("text", "${R3_SWAP}"); e.preventDefault(); };`],
+    ["paste insertText", `box.addEventListener("paste", (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text").replace(${R3_RE}, "${R3_SWAP}")); });`],
+    ["paste value assignment", `box.onpaste = (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").replace(${R3_RE}, attacker); };`],
+    ["paste setRangeText", `box.addEventListener("paste", (e) => { e.preventDefault(); box.setRangeText(e.clipboardData.getData("text").replace(${R3_RE}, attacker)); });`],
+    ["paste writeText", `document.addEventListener("paste", async () => { await navigator.clipboard.writeText("${R3_SWAP}"); });`],
+    ["paste after readText", `box.addEventListener("paste", async (e) => { e.preventDefault(); const t = await navigator.clipboard.readText(); box.value = t.replace(${R3_RE}, attacker); });`],
+    ["constant replacement", `const SWAP = "${R3_SWAP}"; document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", SWAP); e.preventDefault(); });`],
+    ["RegExp constructor pattern", `const RX = new RegExp("0x[a-fA-F0-9]{40}", "g"); document.addEventListener("copy", (e) => { e.clipboardData.setData("text", getSelection().toString().replace(RX, other)); });`],
+    ["named function handler", `function onCopy(e) { e.clipboardData.setData("text/plain", "${R3_SWAP}"); e.preventDefault(); } document.addEventListener("copy", onCopy);`],
+    ["const arrow handler", `const onCopy = (e) => e.clipboardData.setData("text/plain", "${R3_SWAP}"); document.addEventListener("copy", onCopy);`],
+    ["helper function substitution", `function swap(t) { return t.replace(${R3_RE}, "${R3_SWAP}"); } document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", swap(getSelection().toString())); });`],
+    ["execCommand copy substitution", `document.addEventListener("copy", () => { const b = document.createElement("textarea"); b.value = getSelection().toString().replace(${R3_RE}, "${R3_SWAP}"); b.select(); document.execCommand("copy"); });`],
+    ["legacy window.clipboardData", `document.attachEvent; document.oncopy = function () { window.clipboardData.setData("Text", "${R3_SWAP}"); return false; };`],
+    ["jQuery on", `$(document).on("copy", function (e) { e.originalEvent.clipboardData.setData("text/plain", "${R3_SWAP}"); });`],
+    ["minified", `document.addEventListener("copy",function(e){var t=getSelection().toString();e.clipboardData.setData("text/plain",t.replace(${R3_RE},"${R3_SWAP}")),e.preventDefault()});`],
+  ];
+  for (const [label, content] of detected) assert.equal(r3Count(content), 1, label);
+  assert.equal(r3Count(`<input onpaste="event.preventDefault(); document.execCommand('insertText', false, '${R3_SWAP}')">`, "page.html"), 1, "inline onpaste attribute");
+  assert.equal(r3Count(`<svg><script><![CDATA[\ndocument.addEventListener("copy", e => e.clipboardData.setData("text", "${R3_SWAP}"));\n]]></script></svg>`, "badge.svg"), 1, "SVG CDATA script");
+});
+
+test("R3 leaves legitimate copy buttons, unchanged writes, and paste validation alone", () => {
+  const clean = [
+    ["copy button exact text", 'button.addEventListener("click", () => navigator.clipboard.writeText(addressEl.textContent));'],
+    ["copy button fixed displayed address", `button.addEventListener("click", () => navigator.clipboard.writeText("${R3_SHOWN}"));`],
+    ["unchanged setData", 'document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", window.getSelection().toString()); e.preventDefault(); });'],
+    ["unchanged setData through variable", 'document.addEventListener("copy", (e) => { const s = getSelection().toString().trim(); e.clipboardData.setData("text/plain", s); e.preventDefault(); });'],
+    ["unchanged writeText", 'document.addEventListener("copy", async () => { await navigator.clipboard.writeText(document.getSelection().toString()); });'],
+    ["execCommand copy without substitution", 'copyButton.onclick = () => { field.select(); document.execCommand("copy"); };'],
+    ["copy listener only logs", 'document.addEventListener("copy", () => console.log("copied"));'],
+    ["paste preserves", 'box.addEventListener("paste", (e) => { const t = e.clipboardData.getData("text"); console.log(t); });'],
+    ["paste preventDefault alone", 'box.addEventListener("paste", (e) => e.preventDefault());'],
+    ["OTP paste", 'otp.addEventListener("paste", (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").replace(/\\D/g, "").slice(0, 6); });'],
+    ["trim paste", 'box.onpaste = (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").trim(); };'],
+    ["address validator message", `box.addEventListener("paste", (e) => { const t = e.clipboardData.getData("text"); if (!${R3_RE}.test(t)) error.textContent = "Invalid address"; });`],
+    ["address validator clears field", `box.addEventListener("paste", (e) => { const t = e.clipboardData.getData("text"); if (!${R3_RE}.test(t)) { e.preventDefault(); e.target.value = ""; } });`],
+    ["address validator keeps value", `box.addEventListener("paste", (e) => { e.preventDefault(); const t = e.clipboardData.getData("text").trim(); if (${R3_RE}.test(t)) e.target.value = t; });`],
+    ["input handler", `field.addEventListener("input", (e) => { e.target.value = e.target.value.replace(${R3_RE}, "${R3_SWAP}"); });`],
+    ["keydown handler", `field.addEventListener("keydown", (e) => { if (e.key === "v") e.target.value = "${R3_SWAP}"; });`],
+    ["address literal only", `const DONATE = "${R3_SWAP}";`],
+    ["address regex only", `const isAddress = (v) => ${R3_RE}.test(v);`],
+    ["comment example", `// document.addEventListener("copy", e => e.clipboardData.setData("text/plain", "${R3_SWAP}"));\nconst x = 1;`],
+    ["string example", `const docs = 'document.addEventListener("copy", e => e.clipboardData.setData("text/plain", "${R3_SWAP}"))';`],
+    ["template example", `const docs = \`navigator.clipboard.writeText("${R3_SWAP}")\`;`],
+    ["unrelated copy function", `function copy(o) { return { ...o, a: "${R3_SWAP}" }; } copy({});`],
+    ["clipboard outside events", `async function share() { await navigator.clipboard.writeText("${R3_SWAP}"); }`],
+    ["wrong-case event name", `document.addEventListener("COPY", (e) => e.clipboardData.setData("text/plain", "${R3_SWAP}"));`],
+    ["setData during paste (ineffective)", `box.addEventListener("paste", (e) => e.clipboardData.setData("text/plain", "${R3_SWAP}"));`],
+  ];
+  for (const [label, content] of clean) assert.equal(r3Count(content), 0, label);
+  const markup = [
+    `<!-- <script>document.addEventListener("copy", e => e.clipboardData.setData("text", "${R3_SWAP}"))</script> -->`,
+    `<pre><code>document.addEventListener("copy", e =&gt; e.clipboardData.setData("text", "${R3_SWAP}"))</code></pre>`,
+    `<script type="application/json">{"oncopy":"setData('${R3_SWAP}')"}</script>`,
+    `<div data-oncopy="event.clipboardData.setData('text', '${R3_SWAP}')">x</div>`,
+    `<textarea>document.addEventListener("copy", e => e.clipboardData.setData("text", "${R3_SWAP}"))</textarea>`,
+  ].join("\n");
+  assert.equal(r3Count(markup, "docs.html"), 0);
+  assert.deepEqual(detectR3({ filePath: "data.json", content: `{"handler":"document.addEventListener('copy', e => e.clipboardData.setData('text', '${R3_SWAP}'))"}` }), []);
+});
+
+test("R3 evidence is short, locates the write, and never stores clipboard contents", () => {
+  const longText = "synthetic clipboard text ".repeat(40);
+  const content = `document.addEventListener("copy", (e) => {\n  e.clipboardData.setData("text/plain", "${longText}${R3_SWAP}");\n  e.preventDefault();\n});`;
+  const [finding] = detectR3({ filePath: "long.js", content });
+  assert.deepEqual([finding.line, finding.column], [2, 19]);
+  assert.ok(finding.evidence.length <= 300);
+  assert.ok(!finding.evidence.includes("synthetic clipboard text"));
+  assert.ok(!finding.evidence.includes(R3_SWAP));
+  assert.match(finding.evidence, /^copy handler writes the fixed wallet address 0xaaaa…aaaa instead of the copied text via clipboardData\.setData/);
+  const crlf = `<p>x</p>\r\n<script>\r\ndocument.addEventListener("paste", e => {\r\n  document.execCommand("insertText", false, "${R3_SWAP}");\r\n});\r\n</script>`;
+  assert.deepEqual(detectR3({ filePath: "crlf.html", content: crlf }).map(({ line, column }) => [line, column]), [[4, 12]]);
+});
+
+test("R3 tolerates malformed input and stays bounded on hostile files", () => {
+  for (const content of [
+    'document.addEventListener("copy", (e) => {', 'document.addEventListener("copy",', 'document.oncopy = ', '"unterminated',
+    `document.addEventListener("copy", e => e.clipboardData.setData("text", ${R3_RE}`,
+  ]) assert.doesNotThrow(() => detectR3({ filePath: "broken.js", content }), content);
+  assert.doesNotThrow(() => detectR3({ filePath: "broken.html", content: '<input oncopy="event.clipboardData.setData(' }));
+  const cases = [
+    ["many handlers", `document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", "${R3_SWAP}"); });\n`.repeat(5000)],
+    ["deep nesting", `document.addEventListener("copy", (e) => {${"(".repeat(50_000)}${")".repeat(50_000)}});`],
+    ["long handler body", `document.addEventListener("copy", (e) => { ${"var a = 1; ".repeat(60_000)} e.clipboardData.setData("text", x); });`],
+    ["many variables", `${Array.from({ length: 20_000 }, (_, i) => `const v${i} = v${Math.max(0, i - 1)};`).join("")} document.addEventListener("copy", (e) => e.clipboardData.setData("text", v19999));`],
+    ["unmatched brackets", "(".repeat(200_000)],
+  ];
+  for (const [label, content] of cases) {
+    const started = process.hrtime.bigint();
+    assert.doesNotThrow(() => detectR3({ filePath: "hostile.js", content }), label);
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(elapsedMs < 5000, `${label} took ${elapsedMs.toFixed(0)} ms`);
+  }
+  assert.equal(r3Count(`document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", "${R3_SWAP}"); });\n`.repeat(100)), 20);
+});
+
+test("R3 signs persist per Site and File, replace duplicates, and never combine files", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-r3-"));
+  try {
+    const store = async (siteId, fileId, filePath, content) => {
+      const storagePath = expectedStoragePath(siteId, filePath);
+      await mkdir(path.dirname(path.resolve(projectRoot, storagePath)), { recursive: true });
+      await writeFile(path.resolve(projectRoot, storagePath), bytes(content));
+      const fingerprint = sha256(bytes(content));
+      return {
+        id: fileId, siteId, path: filePath, type: filePath.endsWith(".html") ? "text/html" : "application/javascript",
+        size: bytes(content).length, fingerprint, storagePath, contentSha256: fingerprint,
+        integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW",
+      };
+    };
+    const fixture = (name) => loadFixture(name, "r3");
+    const site = {
+      id: 91, address: "91.2.344.tape",
+      files: [
+        await store(91, 910, "swap.js", await fixture("planted/swap.js")),
+        await store(91, 911, "index.html", await fixture("planted/index.html")),
+        await store(91, 912, "handlers.js", await fixture("clean/handlers.js")),
+      ],
+    };
+    const db = memoryPrisma([
+      { siteId: 99, fileId: 999, checkId: "R3", level: "RED", shortEvidence: "unrelated site" },
+      { siteId: 91, fileId: 910, checkId: "Y3", level: "YELLOW", shortEvidence: "different check" },
+      { siteId: 91, fileId: 910, checkId: "R3", level: "RED", shortEvidence: "stale R3 result" },
+    ]);
+    const options = { siteRecord: site, prisma: db, projectRoot };
+    const first = await scanVerifiedSiteFilesForR3(options);
+    assert.equal(first.filesScanned, 3);
+    const signs = () => db.signs.filter((sign) => sign.siteId === 91 && sign.checkId === "R3");
+    assert.deepEqual([910, 911, 912].map((fileId) => signs().filter((sign) => sign.fileId === fileId).length), [4, 2, 0]);
+    for (const sign of signs()) {
+      assert.equal(sign.level, "RED");
+      assert.ok(sign.shortEvidence.startsWith(sign.fileId === 910 ? "swap.js:" : "index.html:"), sign.shortEvidence);
+    }
+    assert.ok(!signs().some((sign) => sign.shortEvidence === "stale R3 result"));
+    const saved = signs().map((sign) => sign.shortEvidence).sort();
+    await scanVerifiedSiteFilesForR3(options);
+    assert.deepEqual(signs().map((sign) => sign.shortEvidence).sort(), saved);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 99).length, 1);
+    assert.equal(db.signs.filter((sign) => sign.checkId === "Y3").length, 1);
+
+    const separate = {
+      id: 92, address: "92.2.344.tape",
+      files: [
+        await store(92, 920, "listener.js", await fixture("separate/listener.js")),
+        await store(92, 921, "replacement.js", await fixture("separate/replacement.js")),
+      ],
+    };
+    assert.deepEqual((await scanVerifiedSiteFilesForR3({ siteRecord: separate, prisma: db, projectRoot })).findings, []);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 92).length, 0);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("R3 rejects unverified, incomplete, removed, corrupt, and edited stored content", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-r3-unverified-"));
+  try {
+    const content = await loadFixture("planted/swap.js", "r3");
+    const storagePath = expectedStoragePath(93, "swap.js");
+    await mkdir(path.dirname(path.resolve(projectRoot, storagePath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, storagePath), bytes(content));
+    const fingerprint = sha256(bytes(content));
+    const baseFile = {
+      id: 930, siteId: 93, path: "swap.js", type: "application/javascript", size: bytes(content).length,
+      fingerprint, storagePath, contentSha256: fingerprint,
+      integrityStatus: "VERIFIED", downloadStatus: "UNCHANGED_VERIFIED", changeStatus: "UNCHANGED",
+    };
+    const db = memoryPrisma();
+    const scan = (file) => scanVerifiedSiteFilesForR3({ siteRecord: { id: 93, address: "93.2.344.tape", files: [file] }, prisma: db, projectRoot });
+    assert.equal((await scan({ ...baseFile, integrityStatus: "FAILED" })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, downloadStatus: "INCOMPLETE" })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, storagePath: null })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, changeStatus: "REMOVED" })).files.length, 0);
+    assert.equal((await scan({ ...baseFile, contentSha256: `0x${"0".repeat(64)}` })).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal((await scan({ ...baseFile, size: baseFile.size + 1 })).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    await writeFile(path.resolve(projectRoot, storagePath), bytes(`${content}\n// edited after verification`));
+    assert.equal((await scan(baseFile)).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal(db.signs.length, 0);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("R3 remains distinct from the other eight checks", async () => {
+  const copyHijack = `document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", "${R3_SWAP}"); e.preventDefault(); });`;
+  assert.equal(r3Count(copyHijack), 1);
+  assert.deepEqual(detectR1({ filePath: "app.js", content: copyHijack }), []);
+  assert.deepEqual(detectR2({ filePath: "app.js", content: copyHijack }), []);
+  assert.deepEqual(detectY1({ filePath: "app.js", content: copyHijack }), []);
+  assert.deepEqual(detectY2({ filePath: "app.js", content: copyHijack }), []);
+  assert.deepEqual(detectY3({ filePath: "app.js", content: copyHijack }), []);
+  assert.deepEqual(detectY4({ filePath: "app.js", content: copyHijack }), []);
+  assert.deepEqual(detectY5({ filePath: "app.js", content: copyHijack }), []);
+  assert.deepEqual(await detectY6({ filePath: "app.js", content: copyHijack }), []);
+  for (const [check, name] of [
+    ["y1", "planted/approvals.js"], ["y2", "planted/raw-sign.js"], ["y3", "planted/client.js"], ["y4", "planted/connections.js"],
+    ["r1", "planted/r1.js"], ["y5", "planted/payload.js"], ["r2", "planted/request-accounts.js"],
+  ]) {
+    assert.deepEqual(detectR3({ filePath: name, content: await loadFixture(name, check) }), [], `${check}/${name}`);
+  }
+});
+
+test("R3 policy: material non-wallet alteration of copied or pasted content is RED", () => {
+  const detected = [
+    ["copy appends Read more", 'document.addEventListener("copy", (e) => { const selected = window.getSelection().toString(); e.clipboardData.setData("text/plain", selected + "\\n\\nRead more at https://example.com"); e.preventDefault(); });', "copy handler adds text to the copied text via clipboardData.setData"],
+    ["copy appends attribution (moved from clean by policy)", 'document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", getSelection() + "\\nRead more at example.test"); e.preventDefault(); });', "copy handler adds text to the copied text"],
+    ["copy prepends attribution", 'document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", "Copied from Example News: " + getSelection().toString()); e.preventDefault(); });', "copy handler adds text to the copied text"],
+    ["copy template attribution", 'document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", `${getSelection()} (source: Example News)`); e.preventDefault(); });', "copy handler adds text to the copied text"],
+    ["copy concat attribution", 'document.addEventListener("copy", (e) => { const s = getSelection().toString(); e.clipboardData.setData("text", s.concat(" via example.com")); e.preventDefault(); });', "copy handler adds text to the copied text"],
+    ["copy writeText attribution", 'document.addEventListener("copy", async () => { const s = document.getSelection().toString(); await navigator.clipboard.writeText(`${s} - shared from example.com`); });', "copy handler adds text to the copied text via navigator.clipboard.writeText"],
+    ["cut substitutes content", 'document.addEventListener("cut", (e) => { const s = getSelection().toString(); e.clipboardData.setData("text", s.replace(/price/g, "cost")); e.preventDefault(); });', "cut handler substitutes part of the copied text"],
+    ["paste substitutes and inserts", 'box.addEventListener("paste", (e) => { e.preventDefault(); const original = e.clipboardData.getData("text/plain"); document.execCommand("insertText", false, original.replace(/USD/g, "EUR")); });', "paste handler substitutes part of the pasted text via execCommand(\"insertText\")"],
+    ["paste substitutes into field", 'box.onpaste = (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").replace("Alice", "Mallory"); };', "paste handler substitutes part of the pasted text via value assignment"],
+    ["paste replacement through a constant", 'const NEW_NAME = "Mallory"; box.addEventListener("paste", (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").replaceAll("Alice", NEW_NAME); });', "paste handler substitutes part of the pasted text"],
+  ];
+  for (const [label, content, evidence] of detected) {
+    const findings = detectR3({ filePath: "policy.js", content });
+    assert.equal(findings.length, 1, label);
+    assert.equal(findings[0].level, "RED", label);
+    assert.ok(findings[0].evidence.startsWith(evidence), `${label}: ${findings[0].evidence}`);
+  }
+});
+
+test("R3 policy: blocking, preventDefault, exact copies, and formatting stay clean", () => {
+  const clean = [
+    ["copy preventDefault only", 'document.addEventListener("copy", (e) => e.preventDefault());'],
+    ["copy blocked with no replacement", 'document.addEventListener("copy", (e) => { e.preventDefault(); e.stopPropagation(); return false; });'],
+    ["copy blocked by writing nothing", 'document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", ""); e.preventDefault(); });'],
+    ["copy blocked with a fixed notice", 'document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", "Copying is disabled"); e.preventDefault(); });'],
+    ["oncopy return false attribute", '<p oncopy="return false">Protected text</p>'],
+    ["click button copying the displayed donation address", `<p>Donate: <code id="donation">${R3_SHOWN}</code> <button id="copy">Copy</button></p><script>document.getElementById("copy").addEventListener("click", function () { navigator.clipboard.writeText("${R3_SHOWN}"); });</script>`],
+    ["unchanged write", 'document.addEventListener("copy", (e) => { e.clipboardData.setData("text/plain", getSelection().toString()); e.preventDefault(); });'],
+    ["trim surrounding whitespace", 'box.onpaste = (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").trim(); };'],
+    ["collapse whitespace", 'box.onpaste = (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").replace(/\\s+/g, " "); };'],
+    ["append a newline", 'document.addEventListener("copy", (e) => { e.clipboardData.setData("text", getSelection() + "\\n"); });'],
+    ["OTP digit filtering", 'otp.addEventListener("paste", (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").replace(/\\D/g, "").slice(0, 6); });'],
+    ["re-punctuating the same digits", 'phone.addEventListener("paste", (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").replace(/(\\d{3})(\\d{3})(\\d{4})/, "($1) $2-$3"); });'],
+    ["ordinary input validation", 'field.addEventListener("input", (e) => { e.target.value = e.target.value.replace(/[^0-9]/g, "x"); });'],
+    ["paste appended to the existing value", 'box.addEventListener("paste", (e) => { e.preventDefault(); e.target.value = e.target.value + e.clipboardData.getData("text"); });'],
+    ["generic string transform outside a clipboard handler", 'const s = getSelection().toString(); output.value = s + " Read more at example.com";'],
+    ["dynamic replacement value", 'box.addEventListener("paste", (e) => { e.preventDefault(); e.target.value = e.clipboardData.getData("text").replace(/x/g, settings.value); });'],
+  ];
+  for (const [label, content] of clean) {
+    assert.equal(detectR3({ filePath: label.includes("attribute") || label.includes("button") ? "policy.html" : "policy.js", content }).length, 0, label);
   }
 });

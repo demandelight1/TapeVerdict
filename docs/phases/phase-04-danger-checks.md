@@ -49,8 +49,9 @@ Build the checks that look for danger signs in a site's files, then turn the sig
 ## Step 1 evidence: Y3
 
 The shared registry in `lib/phase4-checks.js` contains R1, R2, R3, Y1, Y2, Y3,
-Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. R1, R2, Y1, Y2,
-Y3, Y4, Y5 and Y6 are implemented; R3 remains unimplemented.
+Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. All nine checks
+(R1, R2, R3, Y1, Y2, Y3, Y4, Y5 and Y6) are now individually implemented and
+tested. The colour rule, report facts and real-site run remain outstanding.
 
 Y3 reads current stored HTML, JavaScript, CSS, JSON/webmanifest and SVG only
 when the File record is marked `DOWNLOADED_VERIFIED` or `UNCHANGED_VERIFIED`,
@@ -852,6 +853,164 @@ Tests cover:
 
 `npm run phase4:test` passes all 88 tests, including the unchanged Y5, R1,
 Y1, Y2, Y3, Y4 and Y6 regressions. No real sites, database records or
+colours were scanned or changed.
+
+## Step 9 evidence: R3
+
+`lib/phase4-r3.js` raises a RED R3 sign with the documented English reason,
+"This site changes what you copy or paste. It may swap a wallet address for
+another one." The Chinese reason, 此网站会修改你复制或粘贴的内容，可能替换钱包地址。,
+remains a draft. Detection is static only: nothing is executed, no clipboard
+is read or written, and no page is rendered. It reuses the registry,
+`scanVerifiedSiteFilesForCheck`, and the tokenizer, bracket pairing, tag
+parser, entity decoder and line locator exported by `lib/phase4-y2.js`. No
+other detector file is changed, so Y5 and R2 are unaffected.
+
+**Confidence rule.** A sign needs all four in one stored file:
+1. **A real clipboard handler:**
+   - `addEventListener("copy"|"cut"|"paste", handler)` on any receiver;
+   - jQuery `.on("copy …", handler)` with a space-separated event list;
+   - `.oncopy`/`.oncut`/`.onpaste = handler`;
+   - an HTML/SVG `oncopy`/`oncut`/`onpaste` attribute.
+
+   The handler may be a function or arrow expression, or a name resolved to a
+   `function` declaration or a once-declared `const`/`let`/`var` function in
+   the same file. Event names are matched exactly in lower case, as the DOM
+   does; `"COPY"` never fires.
+2. **A content write inside that handler:**
+   - copy/cut: `….clipboardData.setData(type, value)` (including legacy
+     `window.clipboardData`), `navigator.clipboard.writeText(value)`, or
+     `document.execCommand("copy"|"cut")` after the handler sets a
+     `value`/`textContent`/`innerText`/`innerHTML` (the copied text);
+   - paste: `document.execCommand("insertText"|"insertHTML", false, value)`,
+     `navigator.clipboard.writeText(value)`, `….setRangeText(value)`,
+     jQuery `.val(value)`, or assigning `value`, `textContent`, `innerText`
+     or `innerHTML`.
+
+   `clipboardData.setData` during a paste does not change what is pasted, so
+   it is ignored. `preventDefault()` alone is never a write.
+3. **The written value is not the user's original content.** Original content
+   is `getData(...)`, `getSelection()` or `readText()`, directly or through a
+   local variable. Only `toString`, `trim`/`trimStart`/`trimEnd`,
+   `toLowerCase`/`toUpperCase` or `normalize` may be applied. Such a value is
+   "unchanged", and an exact copy is never R3.
+4. **Evidence that the write materially alters the content.** Approved
+   policy: a wallet-address substitution is a particularly strong indicator
+   but not a mandatory condition. Wallet addresses are recognised as `0x`
+   followed by 40 hexadecimal characters. Any one of these establishes the
+   alteration:
+   - **W1:** the written value contains a fixed address literal, directly,
+     through a constant (up to three hops), or inside one called local helper
+     function;
+   - **W2:** the written value substitutes through `.replace`/`.replaceAll`
+     using a wallet pattern, which is a regex containing `0x` and a `{40}`
+     quantifier, `new RegExp("0x…{40}")`, or an address literal;
+   - **W3:** the handler tests the content against a wallet pattern
+     (`.test`, `.exec`, `.match`, `.matchAll`, `.search`) and the write is
+     not the original content;
+   - **W4 (material change to the original):** the written value is built
+     from the original content (directly or through local variables) and
+     materially changes it, by:
+     - concatenating a string literal before or after it (`selection +
+       "Read more at https://example.com"`);
+     - a template literal around it;
+     - `.concat("…")`;
+     - `.replace`/`.replaceAll` with a literal replacement, directly or
+       through a constant.
+
+     "Material" means the added or replacement text contains a letter or
+     digit once regex back-references (`$1`, `$&`, `$<name>`) are removed.
+
+   For paste field assignments, W3 also requires the written value to derive
+   from the pasted text. This keeps a validator that writes "Invalid address"
+   into an error label, or clears the field, clean.
+
+**Deliberate boundaries (not R3).**
+- Blocking or emptying the clipboard without writing content related to the
+  original: `preventDefault()` alone, `return false`, `setData("", …)`, or a
+  fixed notice such as "Copying is disabled". A fixed replacement with no
+  statically established relationship to the original content is not R3
+  unless it is a wallet address (W1).
+- Harmless formatting that preserves the substantive content: trimming,
+  case changes, `normalize`, collapsing whitespace, appending newlines or
+  punctuation only, deletion (OTP digit filtering with `""`), and
+  re-punctuating through back-references (`"($1) $2-$3"`).
+- Replacements whose value is only known at runtime (`replace(x,
+  settings.value)`), and string transformations outside a copy/cut/paste
+  handler.
+- Click-triggered copy buttons, including one copying a fixed donation
+  address. They are not copy/cut/paste events, and copying what is shown is
+  an honest use.
+- `input`, `change` and `keydown` handlers.
+- Clipboard use outside copy/cut/paste handlers.
+- An address literal or wallet regex without such a handler.
+- Comments, strings, template text, `<pre>`/`<code>` examples, JSON,
+  `data-*` attributes and non-JavaScript script blocks.
+
+**Evidence and persistence.** One sign is raised per qualifying write (at
+most 20 per file), located at the write call or assignment. Evidence names
+the event, what changed and the write mechanism, for example "copy handler
+replaces the wallet address in the copied text with the fixed address
+0xaaaa…aaaa via clipboardData.setData". A fixed address is shortened to its
+first six and last four characters. Clipboard contents and source text are
+never stored, and evidence is at most 300 characters. Locations follow the
+shared line locator, including inline scripts, inline attributes, SVG CDATA
+and CRLF files. The unit is the stored File: an HTML file's inline scripts
+and attributes belong to it, and evidence in separate stored files never
+combines. Signs are saved through the shared verified-file path. Only content
+whose status, integrity, size, declared fingerprint and content hash verify
+is analysed. Each File's previous R3 signs are replaced in one transaction.
+No schema change or migration was needed.
+
+**Known limitations.**
+- Handlers registered through dynamic event names, aliased methods, or
+  framework event systems (React `onCopy` props, Vue `@copy`) are not
+  followed.
+- Replacement values that only arrive at runtime, with no wallet regex test
+  or address in the handler, are not recognised.
+- Data flow beyond three variable hops or one helper call is not recognised.
+- Paste writes to elements other than the target are recognised only when
+  they write a changed form of the pasted text or contain an address.
+- A per-file token budget and a cap of 500 handlers bound the work; both can
+  only suppress signs.
+
+**Fixtures and tests.** Synthetic fixtures with fabricated addresses are in
+`scripts/phase4-fixtures/r3/`:
+- `planted/` yields 9 signs:
+  - `swap.js`: a copy regex swap to a local constant; a fixed `setData`
+    address; a `writeText` replacement after a wallet test; a `cut`
+    replacement;
+  - `paste.js`: an `insertText` swap after `preventDefault`; a field
+    assignment swap;
+  - `exec-copy.js`: a helper-based swap before `execCommand("copy")`;
+  - `index.html`: an inline `oncopy` attribute and an inline script swap.
+- `clean/` yields none:
+  - copy buttons for the displayed address and for displayed text;
+    documentation and comments with hijack examples; strings naming the
+    APIs; an address-validating paste handler;
+  - an unchanged `setData`, an exact `writeText`, a logging `cut` listener, a
+    preserving paste listener, OTP and trim paste handlers, `preventDefault`
+    alone, an `input` validator, an unrelated `copy()` function, and
+    `writeText` outside events;
+  - an address literal and regex with no clipboard use.
+- `separate/` holds an unchanging copy listener in one file and a swap helper
+  in another. It yields none.
+
+Tests cover:
+- 19 planted handler and API forms, plus inline attributes and SVG;
+- 26 clean cases;
+- markup exclusions, evidence and location bounds, and malformed input;
+- hostile 5,000-handler, deep-nesting, long-body and long-chain inputs, each
+  well under the 5-second bound;
+- persistence, duplicate replacement and separate-file isolation;
+- unverified, incomplete, corrupt, removed and edited-after-verification
+  rejection;
+- distinctness from the other eight checks.
+
+`npm run phase4:test` passes all 99 tests (including the R3 policy tests for
+material non-wallet alteration and for blocking and formatting), and the
+unchanged R1, R2,
+Y1, Y2, Y3, Y4, Y5 and Y6 regressions. No real sites, database records or
 colours were scanned or changed.
 
 The RED/YELLOW/GREY precedence question below remains unresolved and no colour

@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8">
+    <title>Synthetic R3 clean fixture: copy buttons and documentation</title>
+  </head>
+  <body>
+    <h1>Donate</h1>
+    <p>Our address: <code id="address">0x1111111111111111111111111111111111111111</code> <button id="copy-address">Copy address</button></p>
+    <p id="note">Thank you for your support.</p> <button id="copy-note">Copy text</button>
+    <h2>How clipboard hijacking works</h2>
+    <p>Malicious pages call clipboardData.setData or navigator.clipboard.writeText inside a copy listener.</p>
+    <pre><code>document.addEventListener("copy", e =&gt; e.clipboardData.setData("text/plain", "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));</code></pre>
+    <input id="wallet" placeholder="Paste a wallet address">
+    <p id="wallet-error"></p>
+    <script>
+      // Example only: document.addEventListener("copy", e => e.clipboardData.setData("text/plain", "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+      var docs = 'navigator.clipboard.writeText("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") is what attackers call';
+      document.getElementById("copy-address").addEventListener("click", function () {
+        navigator.clipboard.writeText(document.getElementById("address").textContent);
+      });
+      document.getElementById("copy-note").addEventListener("click", function () {
+        var note = document.getElementById("note");
+        var range = document.createRange();
+        range.selectNodeContents(note);
+        window.getSelection().addRange(range);
+        document.execCommand("copy");
+      });
+      document.getElementById("wallet").addEventListener("paste", function (event) {
+        var pasted = event.clipboardData.getData("text").trim();
+        if (!/0x[a-fA-F0-9]{40}/g.test(pasted)) {
+          document.getElementById("wallet-error").textContent = "That is not a wallet address";
+        }
+      });
+    </script>
+  </body>
+</html>
