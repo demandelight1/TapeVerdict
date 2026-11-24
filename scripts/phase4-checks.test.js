@@ -10,6 +10,7 @@ import { detectY6, scanVerifiedSiteFilesForY6 } from "../lib/phase4-y6.js";
 import { detectY1, scanVerifiedSiteFilesForY1 } from "../lib/phase4-y1.js";
 import { detectY2, scanVerifiedSiteFilesForY2 } from "../lib/phase4-y2.js";
 import { detectR1, scanVerifiedSiteFilesForR1 } from "../lib/phase4-r1.js";
+import { analyzeScrambledCode, detectY5, scanVerifiedSiteFilesForY5, Y5_THRESHOLDS } from "../lib/phase4-y5.js";
 import { expectedStoragePath, sha256 } from "../lib/phase3-files.js";
 import { xlayerSettings } from "../config/settings.js";
 
@@ -53,7 +54,7 @@ function memoryPrisma(initialSigns = []) {
   };
 }
 
-test("registers every Phase 4 check with R1, Y1, Y2, Y3, Y4, and Y6 implemented and exact reasons", () => {
+test("registers every Phase 4 check with R1, Y1, Y2, Y3, Y4, Y5, and Y6 implemented and exact reasons", () => {
   const expectedReasons = [
     ["This site asks for your secret recovery phrase or private key. No honest site needs this.", "此网站要求输入助记词或私钥。任何正规网站都不会这样做。"],
     ["This site hides its code on purpose, and that hidden code uses your wallet.", "此网站含有刻意混淆的代码，并且会调用钱包。"],
@@ -69,14 +70,17 @@ test("registers every Phase 4 check with R1, Y1, Y2, Y3, Y4, and Y6 implemented 
     "R1", "R2", "R3", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6",
   ]);
   assert.deepEqual(DANGER_CHECKS.map(({ reasonEn, reasonZh }) => [reasonEn, reasonZh]), expectedReasons);
-  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["R1", "Y1", "Y2", "Y3", "Y4", "Y6"]);
+  assert.deepEqual(DANGER_CHECKS.filter((check) => check.implemented).map((check) => check.id), ["R1", "Y1", "Y2", "Y3", "Y4", "Y5", "Y6"]);
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y5").level, "YELLOW");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y5").reasonEn, "This site hides some of its code on purpose.");
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "Y5").reasonZh, "此网站含有刻意混淆的代码。");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "R1").level, "RED");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "R1").reasonEn, "This site asks for your secret recovery phrase or private key. No honest site needs this.");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "R1").reasonZh, "此网站要求输入助记词或私钥。任何正规网站都不会这样做。");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").level, "YELLOW");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").reasonEn, "This site can ask your wallet to sign data you cannot read.");
   assert.equal(DANGER_CHECKS.find((check) => check.id === "Y2").reasonZh, "此网站会请求钱包签署无法读懂的原始数据。");
-  for (const id of ["R2", "R3", "Y5"]) assert.equal(DANGER_CHECKS.find((check) => check.id === id).implemented, false, id);
+  for (const id of ["R2", "R3"]) assert.equal(DANGER_CHECKS.find((check) => check.id === id).implemented, false, id);
   assert.deepEqual(DANGER_CHECKS.map(({ id, level }) => [id, level]), [
     ["R1", "RED"], ["R2", "RED"], ["R3", "RED"], ["Y1", "YELLOW"], ["Y2", "YELLOW"],
     ["Y3", "YELLOW"], ["Y4", "YELLOW"], ["Y5", "YELLOW"], ["Y6", "YELLOW"],
@@ -1786,5 +1790,367 @@ test("Y2 remains distinct from Y1, Y3, Y4, and Y6", async () => {
     const [check, , name] = fixture.split("/");
     const content = await loadFixture(`planted/${name}`, check);
     assert.deepEqual(detectY2({ filePath: name, content }), [], fixture);
+  }
+});
+
+const y5Count = (content, filePath = "app.js") => detectY5({ filePath, content }).length;
+const y5Base64 = (text) => Buffer.from(text, "utf8").toString("base64");
+const y5Harmless = 'console.log("synthetic Y5 fixture: harmless decoded text");';
+const y5Hex = (text) => [...text].map((character) => `\\x${character.charCodeAt(0).toString(16).padStart(2, "0")}`).join("");
+const y5Names = (count) => Array.from({ length: count }, (_, index) => `var _0x${(0xa10 + index).toString(16)} = ${index};`).join("\n");
+const y5EscapedString = (count) => `var escapedText = "${y5Hex("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz".slice(0, count))}";`;
+
+test("Y5 planted fixtures raise YELLOW signs for every planted obfuscation clue", async () => {
+  const expectations = [
+    ["planted/index.html", [12]],
+    ["planted/payload.js", [3, 6, 9, 13]],
+    ["planted/obfuscator.js", [3]],
+    ["planted/bundle.min.js", [2]],
+  ];
+  for (const [name, lines] of expectations) {
+    const content = await loadFixture(name, "y5");
+    const findings = detectY5({ filePath: name, content });
+    assert.deepEqual(findings.map(({ line }) => line), lines, name);
+    for (const finding of findings) {
+      assert.equal(finding.checkId, "Y5");
+      assert.equal(finding.level, "YELLOW");
+      assert.ok(finding.column > 0);
+      assert.ok(finding.evidence.length <= 300);
+      assert.match(finding.evidence, /^Scrambled code/);
+    }
+  }
+  const payload = detectY5({ filePath: "planted/payload.js", content: await loadFixture("planted/payload.js", "y5") });
+  assert.match(payload[0].evidence, /atob output passed to eval/);
+  assert.match(payload[1].evidence, /atob output passed to new Function/);
+  assert.match(payload[2].evidence, /String\.fromCharCode built from 21 literal character codes/);
+  assert.match(payload[3].evidence, /decodeURIComponent output passed to eval/);
+  const obfuscator = detectY5({ filePath: "planted/obfuscator.js", content: await loadFixture("planted/obfuscator.js", "y5") });
+  assert.match(obfuscator[0].evidence, /signature: 6 distinct _0x-style identifiers; 40 escaped ASCII characters/);
+  const html = await loadFixture("planted/index.html", "y5");
+  assert.match(html, /no wallet use/i);
+});
+
+test("Y5 clean fixtures, including realistic minified code, raise no signs", async () => {
+  for (const name of ["clean/minified.min.js", "clean/ordinary.js", "clean/docs.html", "clean/data.json"]) {
+    const content = await loadFixture(name, "y5");
+    assert.deepEqual(detectY5({ filePath: name, content }), [], name);
+  }
+  const ordinary = await loadFixture("clean/ordinary.js", "y5");
+  for (const required of ["String.fromCharCode(72, 105)", 'eval("2 + 2")', 'new Function("left"', "const _0x1a2b", "window.ethereum", "0x60806040"]) {
+    assert.ok(ordinary.includes(required), required);
+  }
+  assert.equal(analyzeScrambledCode({ filePath: "clean/ordinary.js", content: ordinary }).established, false);
+});
+
+test("Y5 defers to the future R2 check when the same file shows wallet use", async () => {
+  const cases = [
+    ["wallet/window-ethereum.js", "window.ethereum"],
+    ["wallet/request-accounts.js", "wallet RPC method"],
+    ["wallet/send-transaction.js", "wallet RPC method"],
+    ["wallet/signing.js", "signing call"],
+    ["wallet/library.js", "wallet library"],
+    ["wallet/library.html", "wallet library"],
+  ];
+  for (const [name, kind] of cases) {
+    const content = await loadFixture(name, "y5");
+    assert.deepEqual(detectY5({ filePath: name, content }), [], name);
+    const analysis = analyzeScrambledCode({ filePath: name, content });
+    assert.equal(analysis.established, true, name);
+    assert.equal(analysis.rule, "strong-clue", name);
+    assert.ok(analysis.hasWalletUse, name);
+    assert.ok(analysis.walletUse.some((use) => use.kind === kind && use.line > 0 && use.column > 0), name);
+  }
+  assert.equal(DANGER_CHECKS.find((check) => check.id === "R2").implemented, false);
+  const walletOnly = 'const accounts = await window.ethereum.request({ method: "eth_requestAccounts" });';
+  assert.equal(y5Count(walletOnly), 0);
+  assert.equal(analyzeScrambledCode({ filePath: "w.js", content: walletOnly }).established, false);
+  const notWallet = [
+    '// window.ethereum and eth_requestAccounts in a comment',
+    'const help = "Connect your wallet to continue";',
+    'const doc = "Call window.ethereum.request with eth_requestAccounts";',
+    "const ethereum = { price: 1 }; ethereum.price += 1;",
+  ].join("\n");
+  assert.equal(analyzeScrambledCode({ filePath: "n.js", content: notWallet }).hasWalletUse, false);
+});
+
+test("Y5 recognises concealed code passed to every supported execution sink", () => {
+  const encoded = y5Base64(y5Harmless);
+  const detected = [
+    ["eval atob", `eval(atob("${encoded}"));`],
+    ["window.eval", `window.eval(atob(payload));`],
+    ["indirect eval", `(0, eval)(atob(payload));`],
+    ["new Function", `new Function(atob("${encoded}"))();`],
+    ["Function without new", `Function(decodeURIComponent(payload))();`],
+    ["Function body argument", `new Function("a", "b", atob(body));`],
+    ["constructor.constructor", `[]["constructor"]["constructor"](atob(payload))();`],
+    ["string timer", `setTimeout(atob(payload), 10);`],
+    ["unescape", `eval(unescape(payload));`],
+    ["fromCharCode decoder", `eval(String.fromCharCode.apply(null, codes));`],
+    ["Buffer base64", `eval(Buffer.from(payload, "base64").toString());`],
+    ["TextDecoder", `eval(new TextDecoder().decode(bytes));`],
+    ["obfuscator decoder", `eval(_0x4f2a(payload));`],
+    ["escaped literal", `eval("${y5Hex("alert1")}${y5Hex("2345")}");`],
+    ["assembled fragments", `eval("con" + "sole" + ".lo" + "g(1)");`],
+    ["joined fragments", `eval(["con", "sole", ".log", "(1)"].join(""));`],
+    ["reversed string", `eval(payload.split("").reverse().join(""));`],
+    ["bound decoded code", `const code = atob(payload);\neval(code);`],
+    ["custom decoder of base64 literal", `eval(decode("${encoded}"));`],
+    ["minified", `!function(){var e=atob("${encoded}");eval(e)}();`],
+    ["arrow inside nested call", 'eval(codes.map((c) => String.fromCharCode(c)).join(""));'],
+  ];
+  for (const [label, content] of detected) assert.equal(y5Count(content), 1, label);
+});
+
+test("Y5 thresholds hold on both sides of every boundary", () => {
+  const codes = (count) => Array.from({ length: count }, (_, index) => 97 + (index % 26)).join(", ");
+  assert.equal(Y5_THRESHOLDS.fromCharCodeArguments, 20);
+  assert.equal(y5Count(`var s = String.fromCharCode(${codes(19)});`), 0, "19 codes");
+  assert.equal(y5Count(`var s = String.fromCharCode(${codes(20)});`), 1, "20 codes");
+  assert.equal(y5Count(`var s = String.fromCharCode.apply(null, [${codes(20)}]);`), 1, "apply with 20 codes");
+  assert.equal(y5Count(`var s = String.fromCharCode(...[${codes(20)}]);`), 1, "spread with 20 codes");
+  const chain = (count) => Array.from({ length: count }, (_, index) => `String.fromCharCode(${97 + index})`).join(" + ");
+  assert.equal(Y5_THRESHOLDS.fromCharCodeChain, 8);
+  assert.equal(y5Count(`var s = ${chain(7)};`), 0, "chain of 7");
+  assert.equal(y5Count(`var s = ${chain(8)};`), 1, "chain of 8");
+  assert.equal(y5Count(`var s = prefix() + ${chain(8)};`), 1, "chain after another call");
+
+  assert.equal(Y5_THRESHOLDS.obfuscatorNames, 5);
+  assert.equal(Y5_THRESHOLDS.escapedAsciiCharacters, 40);
+  assert.equal(y5Count(`${y5Names(4)}\n${y5EscapedString(40)}`), 0, "4 names + 40 escapes");
+  assert.equal(y5Count(`${y5Names(5)}\n${y5EscapedString(40)}`), 1, "5 names + 40 escapes");
+  assert.equal(y5Count(`${y5Names(5)}\n${y5EscapedString(39)}`), 0, "5 names + 39 escapes");
+  assert.equal(y5Count(y5Names(40)), 0, "names alone");
+  assert.equal(y5Count(y5EscapedString(52)), 0, "escapes alone");
+
+  const executedLiteral = (length) => `eval(decode("${"Ab1".repeat(Math.ceil(length / 3)).slice(0, length)}"));`;
+  assert.equal(Y5_THRESHOLDS.executedEncodedLength, 40);
+  assert.equal(y5Count(executedLiteral(39)), 0, "39 base64 chars executed");
+  assert.equal(y5Count(executedLiteral(40)), 1, "40 base64 chars executed");
+  assert.equal(Y5_THRESHOLDS.executedEscapeCount, 10);
+  assert.equal(y5Count(`eval(decode("${y5Hex("abcdefghi")}"));`), 0, "9 escapes executed");
+  assert.equal(y5Count(`eval(decode("${y5Hex("abcdefghij")}"));`), 1, "10 escapes executed");
+  assert.equal(Y5_THRESHOLDS.assembledFragments, 4);
+  assert.equal(y5Count('eval("con" + "sole" + ".log(1)");'), 0, "3 fragments");
+  assert.equal(y5Count('eval("con" + "sole" + ".lo" + "g(1)");'), 1, "4 fragments");
+
+  const decodedLiteral = (length) => `${y5Names(5)}\nvar data = atob("${"Ab1".repeat(Math.ceil(length / 3)).slice(0, length)}");`;
+  assert.equal(Y5_THRESHOLDS.decodedLiteralLength, 100);
+  assert.equal(y5Count(decodedLiteral(99)), 0, "names + 99-char decoded literal");
+  assert.equal(y5Count(decodedLiteral(100)), 1, "names + 100-char decoded literal");
+  const block = (length) => `${y5Names(5)}\nvar blob = "${"Ab1".repeat(Math.ceil(length / 3)).slice(0, length)}";`;
+  assert.equal(Y5_THRESHOLDS.longEncodedBlock, 500);
+  assert.equal(y5Count(block(499)), 0, "names + 499-char block");
+  assert.equal(y5Count(block(500)), 1, "names + 500-char block");
+  assert.equal(y5Count(`${y5Names(5)}\nfunction run(code) { return eval(code); }`), 1, "names + computed eval");
+});
+
+test("Y5 excludes minification, short names, comments, documentation, and ordinary data", () => {
+  const encoded = y5Base64(y5Harmless);
+  const longBase64 = y5Base64("synthetic asset bytes ".repeat(60));
+  const clean = [
+    ["short names", "var a=1,b=2,c=a+b,d=function(e,f){return e*f}(a,b);"],
+    ["short fromCharCode", "var s=String.fromCharCode(72,105,33);"],
+    ["fromCharCode of a variable", "var s=String.fromCharCode.apply(null, bytes);"],
+    ["harmless eval", 'var four = eval("2 + 2");'],
+    ["harmless Function", 'var add = new Function("a", "b", "return a + b");'],
+    ["globalThis polyfill", 'var g = Function("return this")();'],
+    ["computed eval alone", "function calc(expr) { return eval(expr); }"],
+    ["comment patterns", `// eval(atob("${encoded}")) and _0x1a2b\n/* String.fromCharCode(${Array.from({ length: 30 }, () => 97).join(",")}) */\nvar x = 1;`],
+    ["documentation string", `var docs = 'Obfuscated code looks like eval(atob("${encoded}")) with _0x1a2b names';`],
+    ["template documentation", `var docs = \`eval(atob("${encoded}"))\`;`],
+    ["regex mention", "var pattern = /eval\\(atob\\(/;"],
+    ["long prose", `var text = "${"Ordinary application text. ".repeat(40)}";`],
+    ["long base64 data", `var asset = "${longBase64}";`],
+    ["data URI", `var image = "data:image/png;base64,${longBase64}";`],
+    ["contract bytecode", `var bytecode = "0x${"60806040".repeat(200)}";`],
+    ["decoded asset without execution", `var wasm = Uint8Array.from(atob("${longBase64}"), (c) => c.charCodeAt(0));`],
+    ["lodash-like template plus decoded asset", `var render = Function(keys, "return " + source);\nvar wasm = atob("${longBase64}");`],
+    ["base64 alphabet in a decoder", 'var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="; eval(code);'],
+    ["single _0x identifier", 'var _0x1a2b = "one identifier only";'],
+    ["_0x property names", "obj._0x1a2b = 1; obj._0x3c4d = 2; obj._0x5e6f = 3; obj._0x7a8b = 4; obj._0x9c0d = 5;"],
+    ["non-ASCII escapes", `var text = "${"\\u4f60\\u597d".repeat(30)}";`],
+    ["timer with function", "setTimeout(function () { run(); }, 10);"],
+    ["timer with literal", 'setTimeout("tick()", 10);'],
+    ["timer callback that decodes", "setTimeout(function () { state.data = atob(saved); }, 10);"],
+    ["timer arrow that decodes", "setTimeout(() => { state.data = atob(saved); }, 10);"],
+    ["webpack eval module", `eval("__webpack_require__.r(__webpack_exports__);\\nconst url = \\"https://cdn.example/a%20b%20c%20d%20e%20f%20g%20h%20i%20j%20k\\";\\nconsole.log(\\"\\u00e9\\u00e8\\");\\n//# sourceURL=webpack://app/./src/index.js");`],
+  ];
+  for (const [label, content] of clean) assert.equal(y5Count(content), 0, label);
+  assert.deepEqual(detectY5({ filePath: "data.json", content: `{"payload":"eval(atob('${encoded}'))"}` }), []);
+  assert.deepEqual(detectY5({ filePath: "styles.css", content: `.a::after{content:"eval(atob('${encoded}'))"}` }), []);
+});
+
+test("Y5 analyses inline HTML and SVG scripts with exact locations and skips non-executable blocks", () => {
+  const encoded = y5Base64(y5Harmless);
+  const html = `<!doctype html>\n<p>Intro</p>\n<script>\n  eval(atob("${encoded}"));\n</script>`;
+  const [finding] = detectY5({ filePath: "page.html", content: html });
+  assert.deepEqual([finding.line, finding.column], [4, 3]);
+  const skipped = [
+    `<script type="application/json">{"x":"eval(atob('${encoded}'))"}</script>`,
+    `<script type="text/template">eval(atob("${encoded}"))</script>`,
+    `<script src="app.js">eval(atob("${encoded}"))</script>`,
+    `<!-- <script>eval(atob("${encoded}"))</script> -->`,
+    `<pre><code>eval(atob("${encoded}"))</code></pre>`,
+    `<textarea>eval(atob("${encoded}"))</textarea>`,
+  ];
+  for (const content of skipped) assert.equal(y5Count(content, "page.html"), 0, content);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg"><script><![CDATA[\neval(atob("${encoded}"));\n]]></script></svg>`;
+  const [svgFinding] = detectY5({ filePath: "badge.svg", content: svg });
+  assert.deepEqual([svgFinding.line, svgFinding.column], [2, 1]);
+  const crlf = `<p>x</p>\r\n<script>\r\n  eval(atob(p));\r\n</script>`;
+  assert.deepEqual(detectY5({ filePath: "crlf.html", content: crlf }).map(({ line, column }) => [line, column]), [[3, 3]]);
+});
+
+test("Y5 evidence is short and never contains the encoded payload", () => {
+  const encoded = y5Base64(y5Harmless.repeat(20));
+  const content = [
+    `eval(atob("${encoded}"));`,
+    `var block = "${encoded}";`,
+    `var codes = String.fromCharCode(${Array.from({ length: 40 }, () => 120).join(",")});`,
+  ].join("\n");
+  const findings = detectY5({ filePath: "payload.js", content });
+  assert.equal(findings.length, 2);
+  const joined = findings.map((finding) => finding.evidence).join("\n");
+  assert.ok(!joined.includes(encoded.slice(0, 24)));
+  assert.ok(!joined.includes("120,120"));
+  assert.ok(findings.every((finding) => finding.evidence.length <= 300));
+});
+
+test("Y5 tolerates malformed input and stays fast on hostile files", () => {
+  for (const content of ["eval(", "eval(atob(", "String.fromCharCode(1,2,", "new Function(", 'var s = "unterminated', "}}}((("]) {
+    assert.doesNotThrow(() => detectY5({ filePath: "broken.js", content }), content);
+  }
+  assert.doesNotThrow(() => detectY5({ filePath: "broken.html", content: "<script>eval(atob(" }));
+  const cases = [
+    ["nested eval", `${"eval(".repeat(20_000)}x${")".repeat(20_000)}`],
+    ["many sinks", "eval(atob(p));".repeat(40_000)],
+    ["many names", Array.from({ length: 30_000 }, (_, index) => `var _0x${(0x1000 + index).toString(16)}=1;`).join("")],
+    ["long fromCharCode", `String.fromCharCode(${"1,".repeat(200_000)}1);`],
+    ["unmatched brackets", "(".repeat(200_000)],
+    ["huge string", `var s = "${"A1".repeat(500_000)}";`],
+  ];
+  for (const [label, content] of cases) {
+    const started = process.hrtime.bigint();
+    assert.doesNotThrow(() => detectY5({ filePath: "hostile.js", content }), label);
+    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+    assert.ok(elapsedMs < 5000, `${label} took ${elapsedMs.toFixed(0)} ms`);
+  }
+  assert.equal(detectY5({ filePath: "many.js", content: "eval(atob(p));\n".repeat(1000) }).length, 20);
+});
+
+test("Y5 signs persist per Site and File, replace duplicates, and keep files separate", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-y5-"));
+  try {
+    const store = async (siteId, fileId, filePath, content) => {
+      const storagePath = expectedStoragePath(siteId, filePath);
+      const absolutePath = path.resolve(projectRoot, storagePath);
+      await mkdir(path.dirname(absolutePath), { recursive: true });
+      await writeFile(absolutePath, bytes(content));
+      const fingerprint = sha256(bytes(content));
+      return {
+        id: fileId, siteId, path: filePath, type: filePath.endsWith(".html") ? "text/html" : "application/javascript",
+        size: bytes(content).length, fingerprint, storagePath, contentSha256: fingerprint,
+        integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW",
+      };
+    };
+    const plantedSite = {
+      id: 71, address: "71.2.344.tape",
+      files: [
+        await store(71, 710, "index.html", await loadFixture("planted/index.html", "y5")),
+        await store(71, 711, "payload.js", await loadFixture("planted/payload.js", "y5")),
+        await store(71, 712, "obfuscator.js", await loadFixture("planted/obfuscator.js", "y5")),
+      ],
+    };
+    const db = memoryPrisma([
+      { siteId: 99, fileId: 999, checkId: "Y5", level: "YELLOW", shortEvidence: "unrelated site" },
+      { siteId: 71, fileId: 711, checkId: "R1", level: "RED", shortEvidence: "different check" },
+      { siteId: 71, fileId: 711, checkId: "Y5", level: "YELLOW", shortEvidence: "stale Y5 result" },
+    ]);
+    const first = await scanVerifiedSiteFilesForY5({ siteRecord: plantedSite, prisma: db, projectRoot });
+    assert.equal(first.filesScanned, 3);
+    const signs = () => db.signs.filter((sign) => sign.siteId === 71 && sign.checkId === "Y5");
+    assert.equal(signs().length, 6);
+    assert.deepEqual([710, 711, 712].map((fileId) => signs().filter((sign) => sign.fileId === fileId).length), [1, 4, 1]);
+    for (const sign of signs()) {
+      assert.equal(sign.level, "YELLOW");
+      const expectedPath = { 710: "index.html:", 711: "payload.js:", 712: "obfuscator.js:" }[sign.fileId];
+      assert.ok(sign.shortEvidence.startsWith(expectedPath), sign.shortEvidence);
+    }
+    assert.ok(!signs().some((sign) => sign.shortEvidence === "stale Y5 result"));
+    const saved = signs().map((sign) => sign.shortEvidence).sort();
+    await scanVerifiedSiteFilesForY5({ siteRecord: plantedSite, prisma: db, projectRoot });
+    assert.deepEqual(signs().map((sign) => sign.shortEvidence).sort(), saved);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 99).length, 1);
+    assert.equal(db.signs.filter((sign) => sign.checkId === "R1").length, 1);
+
+    // Obfuscation in one file and wallet use in another never combine.
+    const splitSite = {
+      id: 72, address: "72.2.344.tape",
+      files: [
+        await store(72, 720, "obfuscated.js", `eval(atob("${y5Base64(y5Harmless)}"));`),
+        await store(72, 721, "wallet.js", 'window.ethereum.request({ method: "eth_requestAccounts" });'),
+      ],
+    };
+    const split = await scanVerifiedSiteFilesForY5({ siteRecord: splitSite, prisma: db, projectRoot });
+    assert.equal(split.findings.length, 1);
+    assert.deepEqual(db.signs.filter((sign) => sign.siteId === 72).map((sign) => sign.fileId), [720]);
+
+    const deferredSite = { id: 73, address: "73.2.344.tape", files: [await store(73, 730, "mixed.js", await loadFixture("wallet/window-ethereum.js", "y5"))] };
+    const deferred = await scanVerifiedSiteFilesForY5({ siteRecord: deferredSite, prisma: db, projectRoot });
+    assert.deepEqual(deferred.findings, []);
+    assert.equal(db.signs.filter((sign) => sign.siteId === 73).length, 0);
+
+    const cleanSite = { id: 74, address: "74.2.344.tape", files: [await store(74, 740, "minified.min.js", await loadFixture("clean/minified.min.js", "y5"))] };
+    assert.deepEqual((await scanVerifiedSiteFilesForY5({ siteRecord: cleanSite, prisma: db, projectRoot })).findings, []);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("Y5 rejects unverified, incomplete, removed, and corrupt stored content", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase4-y5-unverified-"));
+  try {
+    const content = await loadFixture("planted/payload.js", "y5");
+    const storagePath = expectedStoragePath(75, "payload.js");
+    await mkdir(path.dirname(path.resolve(projectRoot, storagePath)), { recursive: true });
+    await writeFile(path.resolve(projectRoot, storagePath), bytes(content));
+    const fingerprint = sha256(bytes(content));
+    const baseFile = {
+      id: 750, siteId: 75, path: "payload.js", type: "application/javascript", size: bytes(content).length,
+      fingerprint, storagePath, contentSha256: fingerprint,
+      integrityStatus: "VERIFIED", downloadStatus: "UNCHANGED_VERIFIED", changeStatus: "UNCHANGED",
+    };
+    const db = memoryPrisma();
+    const scan = (file) => scanVerifiedSiteFilesForY5({ siteRecord: { id: 75, address: "75.2.344.tape", files: [file] }, prisma: db, projectRoot });
+    assert.equal((await scan({ ...baseFile, downloadStatus: "INCOMPLETE" })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, integrityStatus: "FAILED" })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, storagePath: null })).files[0].skipped, "NOT_VERIFIED");
+    assert.equal((await scan({ ...baseFile, changeStatus: "REMOVED" })).files.length, 0);
+    assert.equal((await scan({ ...baseFile, contentSha256: `0x${"0".repeat(64)}` })).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal((await scan({ ...baseFile, size: baseFile.size + 1 })).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    await writeFile(path.resolve(projectRoot, storagePath), bytes(`${content}\n// tampered`));
+    assert.equal((await scan(baseFile)).files[0].skipped, "STORED_CONTENT_INTEGRITY_FAILED");
+    assert.equal(db.signs.length, 0);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("Y5 remains distinct from R1, Y1, Y2, Y3, Y4, and Y6", async () => {
+  const content = [
+    `eval(atob("${y5Base64(y5Harmless)}"));`,
+    'fetch("https://api.example/data");',
+    'new WebSocket("wss://socket.example");',
+    'location.href = "/redirect";',
+  ].join("\n");
+  assert.equal(y5Count(content, "mixed.js"), 1);
+  assert.deepEqual(detectR1({ filePath: "mixed.js", content }), []);
+  assert.deepEqual(detectY1({ filePath: "mixed.js", content }), []);
+  assert.deepEqual(detectY2({ filePath: "mixed.js", content }), []);
+  assert.equal(detectY3({ filePath: "mixed.js", content }).length, 1);
+  assert.equal(detectY4({ filePath: "mixed.js", content }).length, 1);
+  assert.equal((await detectY6({ filePath: "mixed.js", content })).length, 1);
+  for (const [check, name] of [["y1", "planted/approvals.js"], ["y2", "planted/raw-sign.js"], ["y3", "planted/client.js"], ["y4", "planted/connections.js"], ["r1", "planted/r1.js"]]) {
+    assert.deepEqual(detectY5({ filePath: name, content: await loadFixture(name, check) }), [], `${check}/${name}`);
   }
 });

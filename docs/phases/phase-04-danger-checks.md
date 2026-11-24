@@ -50,7 +50,7 @@ Build the checks that look for danger signs in a site's files, then turn the sig
 
 The shared registry in `lib/phase4-checks.js` contains R1, R2, R3, Y1, Y2, Y3,
 Y4, Y5 and Y6 with the reason text from `03-DANGER-CHECKS.md`. R1, Y1, Y2, Y3,
-Y4 and Y6 are implemented; Y5, R2 and R3 remain unimplemented.
+Y4, Y5 and Y6 are implemented; R2 and R3 remain unimplemented.
 
 Y3 reads current stored HTML, JavaScript, CSS, JSON/webmanifest and SVG only
 when the File record is marked `DOWNLOADED_VERIFIED` or `UNCHANGED_VERIFIED`,
@@ -559,6 +559,179 @@ context-isolation, script, malformed-input,
 evidence, persistence/duplicate, unverified/corrupt, performance and
 review-regression tests, and the unchanged Y1, Y2, Y3, Y4 and Y6 regressions.
 No real sites, database records or colours were scanned or changed.
+
+## Step 7 evidence: Y5
+
+`lib/phase4-y5.js` statically detects code made unreadable on purpose. It
+raises YELLOW Y5 signs with the documented English reason, and the Chinese
+reason remains a draft. Nothing is executed, decoded or evaluated, and
+encoded payloads are never run to discover their contents. It reuses the
+registry, `scanVerifiedSiteFilesForCheck`, and the reviewed tokenizer,
+bracket pairing, tag parser and line locator exported by `lib/phase4-y2.js`.
+The Y2 and R1 files are unchanged. Comments, string contents, regex literals
+and template text are never treated as code.
+
+**Shared analysis for Y5 and R2.** `analyzeScrambledCode({ filePath, content })`
+returns:
+- `established` and `rule` (`strong-clue` or `signature-combination`);
+- `strongClues`, `signatureClues` and `supportingClues`, each with family,
+  detail, offset, line and column;
+- `walletUse` and `hasWalletUse`.
+
+`detectY5` raises signs only when `established` is true and `hasWalletUse`
+is false. When the same file has both, Y5 stays silent and the full analysis
+remains available for the future R2 check. R2 is not registered or
+implemented. The unit is the stored File: an HTML file's inline scripts and
+`<script src>` tags count as one file. Clues and wallet use in different
+files never combine.
+
+**Confidence rule** (explicit conditions; thresholds are exported as
+`Y5_THRESHOLDS`):
+1. **Strong A — concealed code executed.** A dynamic-execution sink receives
+   concealed code.
+   - Sinks: `eval`, `window`/`globalThis`/`self`/`top`/`parent`/`frames.eval`,
+     indirect `(0, eval)(…)`, `Function`/`new Function` (any argument),
+     `[]["constructor"]["constructor"](…)`, and
+     `setTimeout`/`setInterval` with a string argument.
+   - Concealed code means one of:
+     - decoder output: `atob`, `decodeURIComponent`, `decodeURI`, `unescape`,
+       `String.fromCharCode`/`fromCodePoint` (also `.apply`/`.call`),
+       `Buffer.from(…, "base64"|"base64url"|"hex")`, `TextDecoder.decode`, or a
+       call to an `_0x…` function;
+     - an encoded literal: at least 40 base64 characters, or at least 10
+       `\xNN`/`\uNNNN`/`%XX` escapes making up at least half of the literal;
+     - code assembled from at least 4 concatenated string fragments, a
+       `[…].join` of at least 4 strings, or `split/reverse/join`;
+     - a once-declared variable holding any of these (up to two hops).
+   - A function or arrow-function argument (a timer callback) is never code.
+2. **Strong B — long `String.fromCharCode`.** At least 20 literal character
+   codes in one call, including `.apply(…, [...])` and spread arrays, or a
+   chain of at least 8 `String.fromCharCode(…)` calls joined by `+`.
+3. **Signature combination.** An obfuscator signature plus at least one other
+   independent family. The signature families are at least 5 distinct
+   `_0x…` identifiers (property names do not count) or at least 40 escaped
+   printable-ASCII characters (`\xNN`/`\uNNNN`) in string literals. The other
+   families are:
+   - the other signature family;
+   - an encoded payload: a 100+ character encoded literal passed straight to
+     a decoder, or a 500+ character base64 block;
+   - `eval`/`Function` with a computed (non-literal) argument.
+
+   Requiring a signature keeps honest bundles clean. For example, a
+   `lodash.template` `Function(keys, source)` next to an embedded base64 WASM
+   asset is two families with no signature.
+
+Every threshold is tested just below and at its boundary:
+- 19/20 character codes;
+- a chain of 7/8 calls;
+- 4/5 `_0x` names;
+- 39/40 escaped characters;
+- 39/40 executed base64 characters;
+- 9/10 executed escapes;
+- 3/4 fragments;
+- a 99/100-character decoded literal;
+- a 499/500-character block.
+
+**Not counted.** Minification is never a clue. No rule looks at line length,
+whitespace or short names, and realistic minified library code (UMD wrapper,
+`Function("return this")()`, short names, small `fromCharCode`) yields
+nothing. Minified code with a real clue is still detected. Also not counted:
+- `eval("2 + 2")`, `new Function("a", "b", "return a + b")` and other
+  literal-only sinks; `eval(expr)` alone;
+- short or variable-argument `fromCharCode`;
+- comments, documentation strings, template text and regex mentions;
+- long prose and base64 data that is never executed;
+- `data:` URIs, `0x…` bytecode, and the base64 alphabet a decoder contains;
+- non-ASCII `\u` escapes and a single `_0x` identifier;
+- timer callbacks, and webpack-style `eval` modules with a few escapes;
+- JSON, CSS, `<pre>`/`<code>` examples, non-JavaScript script types, script
+  bodies with `src`, comments and raw-text elements.
+
+**Wallet-use indicators** (code tokens only, same file; the rules R2 will
+reuse):
+- `window`/`globalThis`/`self`/`top`/`parent`.`ethereum` or `["ethereum"]`,
+  and bare `ethereum.request|enable|send|sendAsync|on|removeListener|
+  isMetaMask|selectedAddress|providers|chainId|isConnected|networkVersion`;
+- string tokens exactly equal to a wallet RPC method: `eth_requestAccounts`,
+  `eth_accounts`, `eth_sendTransaction`, `eth_sign`, `personal_sign`,
+  `eth_signTypedData`(`_v3`/`_v4`), `eth_signTransaction`,
+  `wallet_requestPermissions`, `wallet_switchEthereumChain`,
+  `wallet_addEthereumChain`, `wallet_watchAsset`;
+- signing calls `.signMessage()`, `.signTransaction()`, `.signTypedData()`,
+  `._signTypedData()`, `.personalSign()`;
+- wallet libraries:
+  - `import`/`require`/`import()` of ethers, web3, viem, wagmi, web3modal,
+    and packages under `@wagmi`, `@web3modal`, `@walletconnect`, `@reown`,
+    `@rainbow-me/rainbowkit`, `@metamask`, `@solana/web3.js`,
+    `@solana/wallet-adapter*`, `@coinbase/wallet-sdk`, `@web3-react`,
+    `@thirdweb-dev` and thirdweb;
+  - `ethers.BrowserProvider|providers|Wallet|Contract|JsonRpcSigner|
+    Web3Provider|Signer`;
+  - `new Web3|Web3Modal|WalletConnectProvider|CoinbaseWalletSDK(…)`;
+  - `createWalletClient|createWeb3Modal|getDefaultWallets|
+    connectorsForWallets(…)`;
+  - in HTML, a `<script src>` whose file name names ethers, web3, viem,
+    wagmi, walletconnect, web3modal or metamask.
+
+Comments, prose strings ("Connect your wallet"), documentation strings and
+an unrelated `ethereum` object are not wallet use.
+
+**Evidence and persistence.** One sign is raised per strong clue (at most
+20 per file), at the sink, call or chain start. A signature combination
+raises one sign at its earliest clue. Evidence names the clue, for example
+"atob output passed to eval", "String.fromCharCode built from 21 literal
+character codes", or "6 distinct _0x-style identifiers; 40 escaped ASCII
+characters in strings". It gives lengths and counts, never the payload.
+Evidence is at most 300 characters. Locations follow the shared line
+locator (LF, CRLF, CR, U+2028/9), including inline HTML and SVG CDATA
+scripts. Signs are saved through the shared verified-file path. Only content
+whose status, integrity, size, declared fingerprint and content hash verify
+is analysed. Each File's previous Y5 signs are replaced in one transaction.
+No schema change or migration was needed.
+
+**Known limitations.**
+- Static text analysis cannot see code that is hidden inside an encoded
+  payload. If wallet calls are themselves encoded, the file shows no visible
+  wallet use and receives Y5 rather than the future R2.
+- Concealment reached through dynamic property names, aliased sinks
+  (`const run = eval`), multi-hop data flow beyond two bindings, or custom
+  decoders without encoded literals is not recognised.
+- A per-block scan budget and a cap of 2,000 sinks bound the work on hostile
+  files; both can only suppress signs.
+
+**Fixtures and tests.** Synthetic, harmless fixtures (every payload decodes
+to a `console.log` line) are in `scripts/phase4-fixtures/y5/`:
+- `planted/` yields 7 signs:
+  - `index.html`: an inline `eval(atob(…))` on a page with no wallet use;
+  - `payload.js`: `eval(atob)`, `new Function(atob)`, a 21-code
+    `fromCharCode`, and a long base64 block decoded and executed;
+  - `obfuscator.js`: 6 `_0x` names plus 40 hex-escaped characters, through
+    the signature rule;
+  - `bundle.min.js`: minified code with `eval(atob)`.
+- `wallet/` holds six files that each combine obfuscation with
+  `window.ethereum`, `eth_requestAccounts`, `eth_sendTransaction`,
+  `.signMessage()`, an `ethers` import, or an ethers `<script src>`. They
+  yield no Y5 signs while the analysis records the obfuscation and the wallet
+  evidence.
+- `clean/` yields no signs. It holds realistic minified library code; an
+  ordinary file with short names, a short `fromCharCode`, harmless
+  `eval`/`new Function`, long prose, long base64 data, `0x` bytecode,
+  documentation strings, `_0x` comments, a single `_0x` identifier and wallet
+  use without obfuscation; a documentation page with encoded examples; and a
+  JSON file.
+
+Tests cover:
+- every sink and decoder form, and every threshold boundary;
+- the exclusions, inline HTML/SVG/CRLF locations and evidence bounds;
+- malformed input, and hostile 0.1–1 MB inputs (each under about one second
+  on an idle machine);
+- Site/File persistence, duplicate replacement, separation between files,
+  the wallet deferral, and unverified/corrupt rejection;
+- distinctness from the other checks.
+
+`npm run phase4:test` passes all 78 tests, including the unchanged R1, Y1,
+Y2, Y3, Y4 and Y6 regressions. No real sites, database records or colours
+were scanned or changed.
 
 The RED/YELLOW/GREY precedence question below remains unresolved and no colour
 aggregation or Site colour update is implemented.
