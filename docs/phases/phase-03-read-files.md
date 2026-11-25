@@ -205,3 +205,7 @@ The 96,000-byte `docsify.min.js` hash mismatch remains a TapeOut data-integrity 
 ## Next
 
 Phase 3 acceptance is complete. Phase 4 has not been started; proceed only under its separate task instructions. The TapeOut fingerprint anomaly remains documented and correctly handled as GREY/unverified.
+
+## Later change (Phase 5)
+
+The scans above were recorded when Phase 3 still wrote `Site.colour = GREY` and `Site.lastChecked`. Since Phase 5, Phase 3 writes neither: Phase 4 alone sets the colour (respecting manual overrides) and the last-checked time. Phase 3 still records every file outcome and now returns an explicit inventory outcome (`enumeration` and `reconciliation`); see [phase-05-run-on-its-own.md](./phase-05-run-on-its-own.md). File retrieval, verification and storage are unchanged.

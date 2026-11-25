@@ -645,7 +645,7 @@ test("retries transient TapeKit metadata and content errors with bounded backoff
   }
 });
 
-test("records inactive-site metadata, marks GREY, and does not read file contents", async () => {
+test("records inactive-site metadata, reports GREY, and does not read file contents", async () => {
   const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase3-inactive-"));
   try {
     const fake = makeSite({ active: false, status: "unpaid", files: [["index.html", "<title>Inactive</title>"]] });
@@ -662,7 +662,8 @@ test("records inactive-site metadata, marks GREY, and does not read file content
     assert.equal(fake.calls.info, 1);
     assert.equal(fake.calls.get, 0);
     assert.equal(db.files[0].downloadStatus, FILE_DOWNLOAD_STATUS.SKIPPED_INACTIVE);
-    assert.equal(db.siteUpdates[0].data.colour, "GREY");
+    assert.equal(db.siteUpdates[0].data.active, false);
+    assert.equal(Object.hasOwn(db.siteUpdates[0].data, "colour"), false, "Phase 4, not Phase 3, sets the colour");
   } finally {
     await rm(projectRoot, { recursive: true, force: true });
   }
@@ -687,4 +688,109 @@ test("continues processing sites after a broken site", async () => {
 test("rejects malformed UTF-8 from otherwise fingerprint-verified text", () => {
   assert.deepEqual(decodeUtf8(bytes("valid")), { ok: true, text: "valid" });
   assert.equal(decodeUtf8(new Uint8Array([0xc3, 0x28])).ok, false);
+});
+
+// ---------------------------------------------------------------- Phase 5: ownership and inventory outcome
+
+function assertNoRatingWrites(db, label) {
+  for (const update of db.siteUpdates) {
+    assert.equal(Object.hasOwn(update.data, "colour"), false, `${label}: Phase 3 never writes Site.colour`);
+    assert.equal(Object.hasOwn(update.data, "lastChecked"), false, `${label}: Phase 3 never writes Site.lastChecked`);
+  }
+}
+
+test("Phase 3 never writes Site.colour or Site.lastChecked, in any outcome", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase3-owner-"));
+  try {
+    const outcomes = [
+      ["verified", makeSite({ files: [["index.html", "<title>Ok</title>"]] }), {}],
+      ["inactive", makeSite({ active: false, status: "unpaid", files: [["index.html", "<title>x</title>"]] }), {}],
+      ["unsupported", makeSite({ files: [["notes.txt", "hello", "text/plain"]] }), {}],
+      ["empty", makeSite({ files: [] }), {}],
+    ];
+    for (const [label, fake] of outcomes) {
+      const db = memoryPrisma();
+      await processSiteFiles({ siteRecord: testSiteRecord, kernel: fake.kernel, prisma: db, projectRoot, maxTextFileBytes: 1024 });
+      assert.ok(db.siteUpdates.length >= 1, label);
+      assertNoRatingWrites(db, label);
+    }
+    // Resolution failure: only activity could ever be written, and here it is unknown.
+    const failing = { async resolve() { throw new Error("provider down"); } };
+    const db = memoryPrisma();
+    const result = await processSiteFiles({ siteRecord: testSiteRecord, kernel: failing, prisma: db, projectRoot, maxTextFileBytes: 1024 });
+    assert.equal(result.grey, true);
+    assert.equal(db.siteUpdates.length, 0, "nothing is written when activity is unknown");
+    // Identity known (unpaid) but the manifest cannot be opened.
+    const noManifest = makeSite({ active: false, status: "unpaid" });
+    noManifest.kernel.openSite = async () => { throw new Error("open failed"); };
+    const db2 = memoryPrisma();
+    await processSiteFiles({ siteRecord: testSiteRecord, kernel: noManifest.kernel, prisma: db2, projectRoot, maxTextFileBytes: 1024 });
+    assert.deepEqual(db2.siteUpdates.map((update) => update.data), [{ active: false }]);
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
+});
+
+test("Phase 3 returns an explicit inventory outcome separate from content verification", async () => {
+  const projectRoot = await mkdtemp(path.join(os.tmpdir(), "tapeverdict-phase3-inventory-"));
+  const run = (fake, db = memoryPrisma(), extra = {}) => processSiteFiles({ siteRecord: testSiteRecord, kernel: fake.kernel, prisma: db, projectRoot, maxTextFileBytes: 1024, ...extra });
+  try {
+    const complete = await run(makeSite({ files: [["index.html", "<title>Ok</title>"]] }));
+    assert.deepEqual(complete.inventory, { enumeration: "COMPLETE", reconciliation: "COMPLETE", reason: null });
+
+    const empty = await run(makeSite({ files: [] }));
+    assert.equal(empty.inventory.enumeration, "EMPTY");
+    assert.equal(empty.inventory.reconciliation, "COMPLETE");
+
+    const truncatedSite = makeSite({ files: [["index.html", "x"]] });
+    const handle = await truncatedSite.kernel.openSite();
+    handle.manifest.truncated = true;
+    const truncated = await run(truncatedSite);
+    assert.equal(truncated.inventory.enumeration, "PARTIAL");
+
+    const invalidSite = makeSite({ files: [["index.html", "x"]] });
+    (await invalidSite.kernel.openSite()).manifest.paths.push("../escape.js");
+    assert.equal((await run(invalidSite)).inventory.enumeration, "PARTIAL");
+
+    const unresolved = await run({ kernel: { async resolve() { throw new Error("rpc refused"); } } });
+    assert.deepEqual(unresolved.inventory, { enumeration: "FAILED", reconciliation: "NOT_RUN", reason: "The site could not be resolved or its manifest could not be read" });
+
+    const unreadable = memoryPrisma();
+    unreadable.file.findMany = async () => { throw new Error("db down"); };
+    const recordsUnreadable = await run(makeSite({ files: [["index.html", "x"]] }), unreadable);
+    assert.equal(recordsUnreadable.inventory.enumeration, "COMPLETE");
+    assert.equal(recordsUnreadable.inventory.reconciliation, "FAILED");
+
+    const unwritable = memoryPrisma();
+    unwritable.file.upsert = async () => { throw new Error("write refused"); };
+    assert.equal((await run(makeSite({ files: [["index.html", "x"]] }), unwritable)).inventory.reconciliation, "FAILED");
+
+    const removedFails = memoryPrisma([{ id: 1, siteId: 7, path: "old.js", fingerprint: "a".repeat(64), changeStatus: "UNCHANGED" }]);
+    removedFails.file.updateMany = async () => { throw new Error("update refused"); };
+    assert.equal((await run(makeSite({ files: [["index.html", "x"]] }), removedFails)).inventory.reconciliation, "FAILED");
+
+    const siteUpdateFails = memoryPrisma();
+    siteUpdateFails.site.update = async () => { throw new Error("site update refused"); };
+    assert.equal((await run(makeSite({ files: [["index.html", "x"]] }), siteUpdateFails)).inventory.reconciliation, "FAILED");
+
+    // A fingerprint mismatch is a content failure on a fully enumerated inventory.
+    const mismatch = makeSite({ files: [["index.html", "<title>real</title>"]] });
+    const original = (await mismatch.kernel.openSite()).info;
+    (await mismatch.kernel.openSite()).info = async (filePath) => ({ ...(await original(filePath)), sha: `0x${"b".repeat(64)}` });
+    const db = memoryPrisma();
+    const mismatched = await run(mismatch, db);
+    assert.deepEqual(mismatched.inventory, { enumeration: "COMPLETE", reconciliation: "COMPLETE", reason: null });
+    assert.equal(mismatched.grey, true);
+    assert.equal(db.files[0].downloadStatus, FILE_DOWNLOAD_STATUS.INTEGRITY_FAILED);
+    assert.equal(db.files[0].integrityStatus, "MISMATCH");
+    assert.equal(db.files[0].storagePath ?? null, null, "unverified content is never stored");
+
+    const dry = await run(makeSite({ files: [["index.html", "x"]] }), memoryPrisma(), { dryRun: true });
+    assert.equal(dry.inventory.reconciliation, "NOT_RUN");
+
+    const pooled = await processSites({ sites: [{ id: 1, address: "broken" }], concurrency: 1, async processSite() { throw new Error("boom"); } });
+    assert.equal(pooled[0].inventory.enumeration, "FAILED");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
+  }
 });

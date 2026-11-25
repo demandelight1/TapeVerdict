@@ -4,6 +4,8 @@ import { createKernel } from "../TapeKit/kernel/src/index.js";
 import { prisma } from "../lib/prisma.js";
 import { maxTextFileBytes, siteFilesDirectory, xlayerSettings } from "../config/settings.js";
 import { processSiteFiles, processSites } from "../lib/phase3-reader.js";
+import { createScanLockFromEnv, LOCK_HELD_ELSEWHERE } from "../lib/phase5-lock.js";
+import { errorMessage } from "../lib/phase5-errors.js";
 
 const DEFAULT_CONCURRENCY = 2;
 const MAX_CONCURRENCY = 5;
@@ -57,7 +59,7 @@ function parseArgs(args) {
 function aggregateResults(results, selectedCount) {
   const stats = {
     sitesSelected: selectedCount,
-    sitesProcessed: results.length,
+    sitesProcessed: results.filter(Boolean).length,
     sitesChanged: 0,
     activeSites: 0,
     inactiveSites: 0,
@@ -86,6 +88,7 @@ function aggregateResults(results, selectedCount) {
   const errors = [];
   const warnings = [];
   for (const result of results) {
+    if (!result) continue;
     if (result.changed) stats.sitesChanged += 1;
     if (result.active === true) stats.activeSites += 1;
     if (result.active === false) stats.inactiveSites += 1;
@@ -139,6 +142,23 @@ let fatalError = null;
 process.once("SIGINT", () => { interrupted = true; });
 process.once("SIGTERM", () => { interrupted = true; });
 
+// Dry runs write nothing and take no lock; real runs share the global scan
+// lock with the full scan and Phase 2, and are refused if it is held.
+let lock = null;
+if (!options.dryRun) {
+  try {
+    lock = createScanLockFromEnv();
+    await lock.acquire();
+  } catch (error) {
+    console.error(error.code === LOCK_HELD_ELSEWHERE
+      ? "Phase 3 not started: another scan is already running."
+      : `Phase 3 not started: ${errorMessage(error)}`);
+    await prisma.$disconnect();
+    process.exit(1);
+  }
+}
+const lockLost = () => Boolean(lock?.isLost());
+
 try {
   const sites = await prisma.site.findMany({
     where,
@@ -166,15 +186,19 @@ try {
   const results = await processSites({
     sites,
     concurrency: options.concurrency,
-    shouldStop: () => interrupted,
-    processSite: (siteRecord) => processSiteFiles({
-      siteRecord,
-      kernel,
-      prisma,
-      projectRoot: process.cwd(),
-      maxTextFileBytes,
-      dryRun: options.dryRun,
-    }),
+    shouldStop: () => interrupted || lockLost(),
+    processSite: async (siteRecord) => {
+      // Never read or write a site without the lock; a lost lock stops the run.
+      if (lock) await lock.assertHeld();
+      return processSiteFiles({
+        siteRecord,
+        kernel,
+        prisma,
+        projectRoot: process.cwd(),
+        maxTextFileBytes,
+        dryRun: options.dryRun,
+      });
+    },
     onSiteResult: (result) => {
       console.log(
         `${result.address}: ${result.stats.filesDiscovered} files, ` +
@@ -182,6 +206,13 @@ try {
       );
     },
   });
+  if (lock) {
+    try {
+      await lock.assertHeld();
+    } catch (error) {
+      throw new Error(`The scan lock was lost: ${errorMessage(error)}`);
+    }
+  }
   const { stats, errors, warnings, errorCount, warningCount } = aggregateResults(results, sites.length);
   if (interrupted) {
     errors.push({ context: "scan", reason: "Process received an interrupt signal" });
@@ -227,7 +258,7 @@ try {
   if (status !== "COMPLETE") process.exitCode = interrupted ? 130 : 1;
 } catch (error) {
   fatalError = error;
-  console.error(`Phase 3 scan failed: ${String(error?.message || error)}`);
+  console.error(`Phase 3 scan failed: ${errorMessage(error)}`);
   process.exitCode = 1;
 } finally {
   if (scan && fatalError) {
@@ -236,9 +267,10 @@ try {
       data: {
         endedAt: new Date(),
         status: "FAILED",
-        errors: { failureCount: 1, warningCount: 0, samples: [{ context: "scan", reason: String(fatalError?.message || fatalError).slice(0, 400) }] },
+        errors: { failureCount: 1, warningCount: 0, samples: [{ context: "scan", reason: errorMessage(fatalError) }] },
       },
     });
   }
+  await lock?.release();
   await prisma.$disconnect();
 }

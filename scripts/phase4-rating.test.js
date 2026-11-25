@@ -204,13 +204,21 @@ test("rating precedence follows the approved RED > GREY > YELLOW > GREEN matrix"
 
 test("inventory outcomes are derived conservatively from a Phase 3 result", () => {
   assert.equal(inventoryFromPhase3Result(null).status, "FAILED");
-  assert.equal(inventoryFromPhase3Result({ active: null, stats: {} }).status, "FAILED");
-  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 0, errors: [] } }).status, "EMPTY");
-  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, invalidManifestPaths: 1, errors: [] } }).status, "PARTIAL");
-  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [{ reason: "TapeKit manifest was truncated at its configured path limit" }] } }).status, "PARTIAL");
-  assert.equal(inventoryFromPhase3Result({ active: true, grey: true, stats: { filesDiscovered: 4, errors: [{ reason: "fingerprint mismatch" }] } }).status, "COMPLETE",
+  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [] } }).status, "FAILED", "no explicit outcome is never COMPLETE");
+  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [] }, inventory: { enumeration: "FAILED", reconciliation: "NOT_RUN", reason: null } }).status, "FAILED");
+  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [] }, inventory: { enumeration: "COMPLETE", reconciliation: "FAILED", reason: null } }).status, "RECONCILIATION_FAILED");
+  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [] }, inventory: { enumeration: "COMPLETE", reconciliation: "NOT_RUN", reason: null } }).status, "RECONCILIATION_FAILED", "a dry run is not a reconciled inventory");
+  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [] }, inventory: { enumeration: "EMPTY", reconciliation: "COMPLETE", reason: null } }).status, "EMPTY");
+  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [] }, inventory: { enumeration: "PARTIAL", reconciliation: "COMPLETE", reason: null } }).status, "PARTIAL");
+  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [] }, inventory: { enumeration: "COMPLETE", reconciliation: "COMPLETE", reason: null } }).status, "COMPLETE");
+  assert.equal(inventoryFromPhase3Result({ active: true, stats: { filesDiscovered: 4, errors: [] }, inventory: { enumeration: "BOGUS", reconciliation: "COMPLETE", reason: null } }).status, "FAILED");
+  // Error text no longer decides completeness either way.
+  assert.equal(inventoryFromPhase3Result({ active: true, grey: true, stats: { filesDiscovered: 4, errors: [{ reason: "fingerprint mismatch in manifest identity resolution" }] }, inventory: { enumeration: "COMPLETE", reconciliation: "COMPLETE", reason: null } }).status, "COMPLETE",
     "file-level problems are captured per file, not as manifest incompleteness");
-  assert.equal(inventoryFromPhase3Result({ active: false, stats: { filesDiscovered: 3, errors: [] } }).status, "COMPLETE");
+  assert.equal(inventoryFromPhase3Result({ active: false, stats: { filesDiscovered: 3, errors: [] }, inventory: { enumeration: "COMPLETE", reconciliation: "COMPLETE", reason: null } }).status, "COMPLETE");
+  const reconciliation = rate({ files: [file("index.html")], inventory: { status: "RECONCILIATION_FAILED", reason: "A file record could not be written" } });
+  assert.equal(reconciliation.automaticColour, "GREY");
+  assert.ok(reconciliation.inspection.incompleteReasons.some((entry) => entry.code === "INVENTORY_RECONCILIATION_FAILED" && /reconciliation failed: A file record/.test(entry.message)));
 });
 
 // ---------------------------------------------------------------- B. sign freshness (pure)

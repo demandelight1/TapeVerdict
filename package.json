@@ -12,7 +12,9 @@
     "phase2:test": "node --test scripts/phase2-discover.test.js",
     "phase3:read": "node scripts/phase3-read-files.js",
     "phase3:test": "node --test scripts/phase3-read-files.test.js",
-    "phase4:test": "node --test scripts/phase4-checks.test.js scripts/phase4-rating.test.js"
+    "phase4:test": "node --test scripts/phase4-checks.test.js scripts/phase4-rating.test.js",
+    "phase5:test": "node --test scripts/phase5-scan.test.js",
+    "scan": "node scripts/phase5-scan.js"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.0",
