@@ -866,6 +866,83 @@ test("Y2 planted fixture detects every planted raw eth_sign wallet request", asy
   }
 });
 
+// ---------------------------------------------------------------- Y1 robustness (Scan #32)
+// Synthetic inputs only. They reproduce the structures that made the previous
+// Y1 implementation exceed the call stack, without using any site's content.
+
+const y1Typed = (label, permitValue = "MaxUint256", fillerCount = 200_000) =>
+  `const ${label} = { types: { Permit: [] }, primaryType: "Permit", message: { value: ${permitValue} }, filler: [${new Array(fillerCount).fill(0).join(",")}] };`;
+const y1Brief = (finding) => `${finding.line}:${finding.column} ${finding.evidence.split(" at line ")[0]}`;
+
+test("Y1 handles a large object bound to typed-data params (the Scan #32 call-stack failure)", () => {
+  // Previously expandObjectBindings spread this binding's ~400k tokens into
+  // Array.prototype.push arguments and threw RangeError.
+  const content = `${y1Typed("typed")}\nwindow.ethereum.request({ method: "eth_signTypedData_v4", params: typed });\n`;
+  const findings = detectY1({ filePath: "bundle.js", content });
+  assert.equal(findings.limitReached, undefined);
+  assert.deepEqual(findings.map(y1Brief), ["2:17 Permit typed-data wallet permission request with maximum uint256 allowance"]);
+  assert.equal(findings[0].evidence, "Permit typed-data wallet permission request with maximum uint256 allowance at line 2, column 17");
+
+  const html = `<html><body><script>${y1Typed("typed")}\nethereum.request({ method: "eth_signTypedData_v4", params: typed });</script></body></html>`;
+  const inline = detectY1({ filePath: "index.html", content: html });
+  assert.deepEqual(inline.map(y1Brief), ["2:10 Permit typed-data wallet permission request with maximum uint256 allowance"]);
+  assert.deepEqual(detectY1({ filePath: "clean.js", content: `${y1Typed("typed", "1000")}\nprovider.request({ method: "eth_signTypedData_v4", params: typed });` }).map(y1Brief),
+    ["2:10 Permit typed-data wallet permission request"], "a finite amount is still not called a maximum");
+});
+
+test("Y1 handles deep binding chains, deep parentheses and deeply nested JSON typed data without recursion", () => {
+  const chain = (depth, inner) => `${Array.from({ length: depth }, (_, index) => `const o${index} = { next: o${index + 1} };`).join("\n")}\nconst o${depth} = ${inner};\nprovider.request({ method: "eth_signTypedData_v4", params: o0 });\n`;
+  const moderate = detectY1({ filePath: "chain.js", content: chain(1000, `{ primaryType: "Permit", message: { value: MaxUint256 } }`) });
+  assert.equal(moderate.limitReached, undefined);
+  assert.deepEqual(moderate.map(y1Brief), ["1002:10 Permit typed-data wallet permission request with maximum uint256 allowance"]);
+
+  const parens = detectY1({ filePath: "parens.js", content: `token.approve(spender, ${"(".repeat(20_000)}MaxUint256${")".repeat(20_000)});\n` });
+  assert.deepEqual(parens.map(y1Brief), ["1:7 ERC-20 approve with maximum uint256 allowance"]);
+
+  const json = `${"[".repeat(20_000)}${JSON.stringify({ primaryType: "Permit", message: { amount: `0x${"f".repeat(64)}` } })}${"]".repeat(20_000)}`;
+  const nestedJson = detectY1({ filePath: "json.js", content: `provider.request({ method: "eth_signTypedData_v4", params: [account, ${JSON.stringify(json)}] });\n` });
+  assert.deepEqual(nestedJson.map(y1Brief), ["1:10 Permit typed-data wallet permission request with maximum uint256 allowance"]);
+
+  // Extreme nesting exceeds the work budget: the result is LIMITED, which the
+  // pipeline records as an incomplete check, never as a clean one.
+  let extreme;
+  assert.doesNotThrow(() => { extreme = detectY1({ filePath: "deep.js", content: chain(30_000, `{ primaryType: "Permit" }`) }); });
+  assert.equal(extreme.limitReached, true);
+});
+
+test("Y1 completes a ~1.6 MB minified bundle with exact evidence locations", () => {
+  const parts = [];
+  let length = 0;
+  for (let index = 0; length < 1_585_000; index += 1) {
+    const chunk = `function f${index}(e,t){return e.map(n=>({k:n,v:t[n],w:[${index},${index + 1},"s${index}"]}))}var g${index}={a:${index},b:[1,2,3],c:"x${index}"};`;
+    parts.push(chunk);
+    length += chunk.length;
+  }
+  const typed = y1Typed("cfg", "MaxUint256", 2_000);
+  const bundle = `${parts.join("")}${typed}window.ethereum.request({method:"eth_signTypedData_v4",params:cfg});token.approve(spender,ethers.MaxUint256);`;
+  assert.ok(bundle.length > 1_550_000 && bundle.length < 1_650_000, `bundle is ${bundle.length} characters`);
+  const requestColumn = bundle.indexOf("request({method") + 1;
+  const approveColumn = bundle.indexOf("approve(spender") + 1;
+  const findings = detectY1({ filePath: "vendor.min.js", content: bundle });
+  assert.equal(findings.limitReached, undefined);
+  assert.deepEqual(findings.map((finding) => finding.evidence), [
+    `ERC-20 approve with maximum uint256 allowance at line 1, column ${approveColumn}`,
+    `Permit typed-data wallet permission request with maximum uint256 allowance at line 1, column ${requestColumn}`,
+  ]);
+  assert.ok(findings.every((finding) => finding.checkId === "Y1" && finding.level === "YELLOW" && finding.filePath === "vendor.min.js" && finding.line === 1));
+  assert.deepEqual(detectY1({ filePath: "vendor.min.js", content: parts.join("") }), [], "the bundle without the planted calls stays clean");
+});
+
+test("Y1 work limits produce a LIMITED result instead of a crash or a silent clean result", () => {
+  // Each binding refers to the previous one twice, so the expansion doubles at
+  // every level; it stops at the expansion budget and flags the analysis.
+  const content = `const b0 = { primaryType: "Order", a: 1 };\n${Array.from({ length: 22 }, (_, index) => `const b${index + 1} = { l: b${index}, r: b${index} };`).join("\n")}\nprovider.request({ method: "eth_signTypedData_v4", params: b22 });\n`;
+  let findings;
+  assert.doesNotThrow(() => { findings = detectY1({ filePath: "explode.js", content }); });
+  assert.ok(Array.isArray(findings));
+  assert.equal(findings.limitReached, true);
+});
+
 test("Y2 clean fixture creates zero findings for readable signing, Permit2, labels, comments, and unused strings", async () => {
   const html = await loadFixture("clean/index.html", "y2");
   const script = await loadFixture("clean/ordinary.js", "y2");

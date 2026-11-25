@@ -461,6 +461,20 @@ test("rateSite never analyses unverified content and keeps signs of removed file
   });
 });
 
+test("a real Y1 work limit is recorded LIMITED, never COMPLETE, and keeps the site GREY", async () => {
+  await withRoot("y1-limit", async (projectRoot) => {
+    const explode = `const b0 = { primaryType: "Order", a: 1 };\n${Array.from({ length: 22 }, (_, index) => `const b${index + 1} = { l: b${index}, r: b${index} };`).join("\n")}\nprovider.request({ method: "eth_signTypedData_v4", params: b22 });\n`;
+    const siteRecord = await storeSite(projectRoot, 17, [{ path: "index.html", content: CLEAN_HTML }, { path: "explode.js", content: explode }]);
+    const prisma = memoryPrisma({ sites: [{ ...siteRecord, files: undefined }] });
+    const { report, inspection } = await rateSite({ siteRecord, prisma, projectRoot, inventory: COMPLETE });
+    const y1 = inspection.runs.find((run) => run.checkId === "Y1" && run.fileId === siteRecord.files[1].id);
+    assert.equal(y1.status, "LIMITED");
+    assert.notEqual(report.automaticColour, "GREEN");
+    assert.equal(report.automaticColour, "GREY");
+    assert.ok(report.inspection.incompleteReasons.some((reason) => reason.code === "CHECK_LIMIT_REACHED" && reason.checkId === "Y1"));
+  });
+});
+
 test("rateSite records detector failures and work limits as incomplete inspection", async () => {
   await withRoot("detectors", async (projectRoot) => {
     const siteRecord = await storeSite(projectRoot, 15, [{ path: "app.js", content: CLEAN_JS }]);
