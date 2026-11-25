@@ -441,6 +441,9 @@ test("7. a safely unchanged site is skipped and keeps its colour", async () => {
     const forced = await scan({ db, world, root, options: { skip: false }, rate: async (input) => { rated += 1; return rateSite(input); } });
     assert.equal(rated, 1, "--no-skip re-inspects");
     assert.equal(forced.scope.skipUnchanged, false);
+    assert.equal(forced.scope.fullInventory, true);
+    assert.equal(forced.scanType, "FULL", "--no-skip does not change the scope");
+    assert.equal(db.state.scans.at(-1).scanType, "FULL");
   });
 });
 
@@ -971,15 +974,41 @@ test("scoped runs skip discovery and never claim a full inventory scan", async (
     assert.equal(one.scope.fullInventory, false);
     assert.equal(one.discovery.status, "SKIPPED_SCOPED");
     assert.equal(one.counters.sitesSelected, 1);
-    assert.equal(db.state.scans.at(-1).details.scope.fullInventory, false);
+    assert.equal(one.scanType, "SCOPED");
+    const siteRow = db.state.scans.at(-1);
+    assert.equal(siteRow.scanType, "SCOPED", "a single-site run is never FULL");
+    assert.deepEqual(siteRow.details.scope, { type: "SITE", fullInventory: false, site: "1.2.181.tape", limit: null, skipUnchanged: true });
     const limited = await scan({ db, world, root, options: { limit: 1 } });
     assert.equal(limited.scope.type, "LIMIT");
     assert.equal(limited.counters.sitesSelected, 1);
+    const limitRow = db.state.scans.at(-1);
+    assert.equal(limitRow.scanType, "SCOPED", "a limited run is never FULL");
+    assert.deepEqual(limitRow.details.scope, { type: "LIMIT", fullInventory: false, site: null, limit: 1, skipUnchanged: true });
+    const scopedNoSkip = await scan({ db, world, root, options: { site: "1.2.180.tape", skip: false } });
+    assert.equal(scopedNoSkip.scanType, "SCOPED", "--no-skip does not make a scoped run full");
+    assert.equal(db.state.scans.at(-1).scanType, "SCOPED");
+    assert.equal(db.state.scans.at(-1).details.scope.skipUnchanged, false);
     await assert.rejects(scan({ db, world, root, options: { concurrency: 9 } }), /concurrency/);
     await assert.rejects(scan({ db, world, root, options: { site: "not-a-site" } }), /canonical/);
     const missing = await scan({ db, world, root, options: { site: "9.2.9.tape" } });
     assert.equal(missing.status, "FAILED");
   });
+});
+
+test("Phase 2 keeps DISCOVERY and Phase 3 keeps FILE_READ", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const read = (file) => readFile(new URL(`../${file}`, import.meta.url), "utf8");
+  const schema = await read("prisma/schema.prisma");
+  assert.match(schema, /scanType\s+String\s+@default\("DISCOVERY"\)/, "DISCOVERY is the schema default");
+  const phase2 = await read("scripts/phase2-discover.js");
+  const create2 = phase2.slice(phase2.indexOf("prisma.scan.create"), phase2.indexOf("});", phase2.indexOf("prisma.scan.create")));
+  assert.match(create2, /status: "RUNNING"/);
+  assert.doesNotMatch(create2, /scanType/, "Phase 2 relies on the DISCOVERY default");
+  assert.doesNotMatch(phase2, /scanType/, "Phase 2 never sets another type");
+  const phase3 = await read("scripts/phase3-read-files.js");
+  assert.match(phase3, /scanType: "FILE_READ"/);
+  assert.equal((phase3.match(/scanType:/g) ?? []).length, 1, "Phase 3 sets only FILE_READ");
+  assert.doesNotMatch(await read("lib/phase2-run.js"), /scanType|prisma\.scan\./, "the discovery library writes no Scan row");
 });
 
 test("rating signature ignores timestamps but sees colour, facts and identity changes", () => {

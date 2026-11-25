@@ -43,7 +43,7 @@ No detector, colour rule or schema changed.
 
 1. **Lock.** Acquire the global scan lock and confirm it is held. If another scan holds it, the run stops with "Scan not started" and records nothing.
 2. **Stale scans.** Mark any leftover `RUNNING` Scan rows as `ABANDONED`. This is safe because every scan writer holds the lock, so such rows belong to dead processes.
-3. **Scan row.** Create one Scan row with `status: "RUNNING"` and `scanType: "FULL"`.
+3. **Scan row.** Create one Scan row with `status: "RUNNING"` and `scanType` `"FULL"` for a full run or `"SCOPED"` for a `--site` or `--limit` run.
 4. **Discovery** (full scope only). A discovery failure is recorded, and the scan continues with the Site rows already known. The scan can then no longer be COMPLETE.
 5. **Load sites.** Load the X Layer Site rows in scope.
 6. **Per site,** with at most two sites at a time by default:
@@ -60,17 +60,23 @@ Before each site, and before each rating write, the run checks that it still hol
 
 ### Run scope
 
-| Command | Scope | Discovery | `details.scope.fullInventory` |
-|---|---|---|---|
-| `npm run scan` | full | runs | `true` |
-| `npm run scan -- --site=1.2.344.tape` | one known site | skipped (`SKIPPED_SCOPED`) | `false` |
-| `npm run scan -- --limit=N` | first N known sites | skipped | `false` |
+| Command | Scope | Discovery | `Scan.scanType` | `details.scope` |
+|---|---|---|---|---|
+| `npm run scan` | full | runs | `FULL` | `type: FULL`, `fullInventory: true` |
+| `npm run scan -- --site=1.2.344.tape` | one known site | skipped (`SKIPPED_SCOPED`) | `SCOPED` | `type: SITE`, `site`, `fullInventory: false` |
+| `npm run scan -- --limit=N` | first N known sites | skipped (`SKIPPED_SCOPED`) | `SCOPED` | `type: LIMIT`, `limit`, `fullInventory: false` |
+
+`--site` takes the canonical address (`<circuitId>.2.<processorNumber>.tape`), not the numeric Site ID.
 
 Other options:
 - `--concurrency=N`: 1 to 5 sites at a time, default 2.
-- `--no-skip`: re-inspect every site.
+- `--no-skip`: re-inspect every site. It does not change the scope: a full run with `--no-skip` is still `FULL`, and a scoped run is still `SCOPED`.
 
-The CLI names a scoped run "not a full inventory scan".
+`details.scope.skipUnchanged` records whether the skip was allowed. The CLI names a scoped run "not a full inventory scan".
+
+Other scan types are unchanged:
+- `DISCOVERY`: the standalone Phase 2 command; it is the schema default, so that command sets no type.
+- `FILE_READ`: the standalone Phase 3 command.
 
 ### Who writes what
 
