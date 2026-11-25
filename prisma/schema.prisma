@@ -32,10 +32,21 @@ model Site {
   lastChecked  DateTime?
   lastChanged  DateTime?
   overrideNote String?
+  // Phase 4 rating. colour above is the effective colour shown to visitors:
+  // overrideColour when a hand review set one, otherwise autoColour.
+  overrideColour  SiteColour?
+  autoColour      SiteColour?
+  // Outcome of the latest Phase 3 inventory for this site (COMPLETE, PARTIAL,
+  // FAILED). Null means no inventory outcome has been recorded.
+  inventoryStatus String?
+  // Latest report facts and inspection summary (wallet use, fully on-chain,
+  // file counts, completeness reasons, colour reason).
+  reportFacts     Json?
 
   files          File[]
   signs          Sign[]
   mistakeReports MistakeReport[]
+  checkRuns      FileCheckRun[]
 
   @@unique([chain, address])
   @@unique([chain, containerAddress])
@@ -59,8 +70,9 @@ model File {
   downloadError String? @db.Text
   changeStatus String @default("NEW")
 
-  site  Site   @relation(fields: [siteId], references: [id], onDelete: Cascade)
-  signs Sign[]
+  site      Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  signs     Sign[]
+  checkRuns FileCheckRun[]
 
   @@unique([siteId, path])
   @@index([fingerprint])
@@ -73,11 +85,35 @@ model Sign {
   checkId       String
   level         SignLevel
   shortEvidence String    @db.Text
+  // SHA-256 of the verified content the sign was found in. A sign counts as
+  // current only while it equals the file's current contentSha256.
+  contentSha256 String?
 
   site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
   file File @relation(fields: [fileId], references: [id], onDelete: Cascade)
 
   @@index([siteId, level])
+}
+
+// Whether one danger check completed for one file's verified content.
+// status: COMPLETE, LIMITED (a work budget or cap may have hidden a sign) or
+// FAILED (the detector could not finish).
+model FileCheckRun {
+  id            Int      @id @default(autoincrement())
+  siteId        Int
+  fileId        Int
+  checkId       String
+  contentSha256 String
+  status        String
+  findingCount  Int      @default(0)
+  detail        String?
+  ranAt         DateTime @default(now())
+
+  site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  file File @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, checkId])
+  @@index([siteId])
 }
 
 model Scan {

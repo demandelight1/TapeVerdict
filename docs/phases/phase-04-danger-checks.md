@@ -1013,30 +1013,330 @@ unchanged R1, R2,
 Y1, Y2, Y3, Y4, Y5 and Y6 regressions. No real sites, database records or
 colours were scanned or changed.
 
-The RED/YELLOW/GREY precedence question below remains unresolved and no colour
-aggregation or Site colour update is implemented.
+## Closeout: site colour aggregation and report facts
 
-### Decisions to make before colour/report implementation
+Implemented in `lib/phase4-site-rating.js` and
+`lib/phase4-outside-references.js`. Tested only with synthetic inputs in
+`scripts/phase4-rating.test.js`. No real site was scanned and no real Site
+colour was calculated or written.
 
-The PRD says GREY applies to inactive, incomplete or integrity-failing sites,
-but its colour rule separately says a RED sign gives RED, otherwise a YELLOW
-sign gives YELLOW, otherwise GREEN. It does not state precedence when a site
-has both a danger sign and incomplete or integrity-failing files. Proposed
-rule for approval: GREY whenever site status or integrity is unknown; otherwise
-RED, then YELLOW, then GREEN. No aggregation behaviour is implemented yet.
+### Resolved colour precedence
 
-Proposed report-fact definitions, also awaiting approval:
+The PRD's base colour rule (any RED gives RED, otherwise any YELLOW gives
+YELLOW, otherwise GREEN, with GREY for sites that could not be checked) did not
+say what happens when a danger sign and an incomplete inspection coincide. An
+earlier proposal put GREY first. The approved resolution, implemented here,
+is:
 
-- **Uses a wallet:** a static indicator that wallet-provider/API integration
-  appears in verified current files; this is not proof of runtime use. Show
-  unknown when required files could not be checked.
-- **Fully on-chain:** no external web resource or data requests are found in
-  all applicable verified current files. Show unknown when any required file
-  is incomplete, unverified or unsupported rather than treating missing
-  evidence as on-chain.
-- **Files and total size:** count current, non-removed manifest entries and
-  separately show how many were actually checked. Sum recorded sizes only;
-  show the known-byte total and disclose missing sizes instead of estimating.
+**Manual override > RED > GREY > YELLOW > GREEN**
+
+- **RED:** at least one current RED sign on a verified current file. This
+  holds even when the site is inactive, the manifest is incomplete or
+  another file failed. The report still lists every incomplete-inspection
+  reason, so RED never implies a complete inspection.
+- **GREY:** no current RED sign, and inspection was incomplete or
+  unavailable. Any current YELLOW signs are kept in the report. GREY means
+  the inspection could not be completed, not that nothing was found.
+- **YELLOW:** complete inspection, no RED sign, at least one YELLOW sign.
+- **GREEN:** complete inspection and no current signs. Shown as "No danger
+  signs found." It is never described as safe.
+
+The colour texts are the PRD's: GREEN "No danger signs found.", YELLOW "Be
+careful.", RED "Dangerous.", GREY "Could not check."
+
+### When inspection is incomplete
+
+Completeness comes from the inventory outcome, File statuses and per-file
+check runs, never from the absence of Sign rows. The reason codes are:
+- `SITE_INACTIVE`;
+- `INVENTORY_PARTIAL`, `INVENTORY_FAILED`, `INVENTORY_EMPTY` and
+  `INVENTORY_UNKNOWN` (no outcome recorded);
+- `NO_FILES`, a fully enumerated but empty site;
+- `FILE_UNSUPPORTED`, an unknown or conflicting type under Phase 3's
+  `classifyFile`, which is not treated as harmless binary;
+- `FILE_NOT_VERIFIED`, a text file whose status is not
+  `DOWNLOADED_VERIFIED`/`UNCHANGED_VERIFIED`, whose integrity is not
+  `VERIFIED`, or which has no stored path or hash;
+- `FILE_TOO_LARGE` (`SKIPPED_TOO_LARGE`);
+- `STORED_CONTENT_INVALID`, stored bytes that fail re-verification or
+  cannot be read;
+- `CHECK_NOT_RUN`, no run for the current content hash;
+- `CHECK_FAILED`, the detector threw;
+- `CHECK_LIMIT_REACHED`, a work budget or cap may have hidden a sign;
+- `CHECKS_UNAVAILABLE`, fewer than nine registered checks.
+
+Files Phase 3 classifies as binary/media (images, audio, video, fonts, PDF,
+WASM, gzip) are counted separately as intentional skips and do not make a
+site GREY. Historical `REMOVED` files are ignored for completeness.
+
+**Inventory source.** Phase 3 computes per-site manifest completeness in
+`processSiteFiles` (truncated, empty, invalid paths, unreadable manifest)
+but persists only a GREY colour, which aggregation would overwrite.
+`inventoryFromPhase3Result()` converts that per-site result into an outcome
+(`COMPLETE`, `PARTIAL`, `FAILED`, `EMPTY`), which is stored in the new
+`Site.inventoryStatus`. File-level problems are captured per file instead.
+With no recorded outcome, a site is incomplete. So every real site rates GREY
+until the Phase 5 pipeline passes the Phase 3 result to the rating step. Phase
+3 code is unchanged.
+
+**Empty sites.** Phase 3 treats an empty manifest as an error and cannot prove
+that a site is genuinely empty. An empty manifest (`INVENTORY_EMPTY`) and a
+complete inventory with no current files (`NO_FILES`) are both GREY, never
+GREEN.
+
+**Detector limits.** Y2, R1, Y5 (and R2 through it) and R3 now mark their
+returned findings with `limitReached` when a work budget, a sink, handler or
+field cap, a range-scan truncation, or the per-file sign cap could have
+suppressed a sign. Their findings are unchanged. Y1, Y3, Y4 and Y6 have no
+such limits. A detector that throws is recorded as `FAILED` with the error
+as the run's detail, and the inspection is incomplete. A failure is not
+evidence that an earlier finding went away, so the shared persistence path
+leaves every existing sign for that file and check untouched (see below).
+
+### Current versus historical signs
+
+`Sign.contentSha256` records the verified content each sign was found in,
+written by the shared `scanVerifiedSiteFilesForCheck`. A sign is current only
+when its file is current (not `REMOVED`), verified (re-verified during
+inspection when one ran), and the hashes match. All other signs are
+historical: legacy signs without a hash, signs found in an earlier version of
+the content, and signs on removed or unverified files. They stay in the table,
+are listed in the report (`historicalSignCount` and a bounded
+`historicalSigns` list with each sign's content hash), and never decide the
+colour.
+
+Sign preservation in `scanVerifiedSiteFilesForCheck`, the only path that
+deletes signs:
+- **Successful run:** inside one transaction it deletes only the signs for
+  that file, check *and current content hash*, then writes the new findings
+  with that hash. Re-running on the same content is idempotent; signs from
+  earlier content versions are kept as history.
+- **Failed run:** nothing is deleted or written. Earlier signs keep their
+  original `contentSha256`; the `FileCheckRun` is recorded as `FAILED` for
+  the current hash with the failure reason.
+- Signs on removed files are never touched.
+
+What that means for the colour:
+- **Failure, same content:** a RED found earlier in this exact content is
+  still current, so the site stays RED, with "Inspection was incomplete" and
+  the `CHECK_FAILED` reason in the report.
+- **Failure, changed content:** the old RED belongs to the earlier hash, so it
+  is shown as historical, not current. The site is GREY (the new content was
+  not fully checked) unless another current RED exists.
+- **Successful re-analysis of changed content:** the previous content's signs
+  stay as history and new findings are tied to the new hash.
+
+`FileCheckRun` (one row per file and check, upserted) records each run's
+content hash, status (`COMPLETE`, `LIMITED`, `FAILED`), finding count and
+detail. GREEN requires a `COMPLETE` run for the current hash of every check on
+every verified text file.
+
+### Manual override
+
+The new `Site.overrideColour` (nullable) and the existing `Site.overrideNote`
+hold a hand review.
+- `setManualOverride()` requires a valid colour and a non-empty note.
+- `clearManualOverride()` restores the stored `autoColour` and keeps the note
+  as history unless `clearNote` is set.
+- `persistSiteReport()` writes `autoColour` and `reportFacts`, and sets
+  `colour` to the override when one exists, re-reading it inside the same
+  transaction. It never writes the override or the note.
+
+The report shows "Reviewed by hand", the note, the effective colour and the
+automatic colour. Every automated sign and incomplete-inspection reason stays
+visible, including a RED that was overridden. No review UI is built; the PRD's
+command-line override belongs to its own phase.
+
+### Report facts
+
+These are not danger signs and never change the colour.
+- **Uses a wallet:** wallet-use evidence from Y5's `analyzeScrambledCode()`
+  (independent of obfuscation) over every verified current HTML, SVG and
+  JavaScript file. A site-level fact may combine files.
+  - YES when evidence exists in any current file, with file, kind, line and
+    column;
+  - NO only after a complete inspection;
+  - otherwise UNKNOWN.
+
+  Bare RPC strings, unrelated `ethereum` objects, comments and documentation
+  do not count.
+- **Static references** (`facts.staticReferences`): what inspection of the
+  stored files establishes. It is one input to the fully-on-chain status, not
+  proof of it. `findOutsideReferences()` is deliberately broader than Y3. It
+  covers:
+  - Y3 references found with no RPC exclusion, except data requests to a
+    configured public node (below);
+  - Y4 live connections, and WebSocket URL literals in code, including a
+    WebSocket to a node host;
+  - absolute external URLs in `href`, `xlink:href`, `src`, `srcset`,
+    `action`, `formaction`, `data`, `poster`, `background`, `cite`,
+    `manifest`, `ping` and meta `content`, including ordinary anchor links.
+
+  Not counted: relative, `data:`, `blob:`, `mailto:` and `tel:` URLs; the
+  site's own `tapekit.org` gateway host; XML/SVG namespace and schema
+  identifiers; comments, HTML text and `<pre>` examples. External URLs whose
+  role cannot be established (a URL constant in code, a `data-*` attribute or
+  an arbitrary JSON value) are "unclassified".
+
+  The result is `FOUND` when any reference exists, `NONE_FOUND` only after a
+  complete inspection with no references and no unclassified URLs, and
+  otherwise `UNKNOWN`. A link counts here without ever creating a Y3 sign.
+
+  **Allowed blockchain reads.** `docs/04-FACTS-AND-LINKS.md` allows
+  "reading the blockchain through a wallet or the configured public nodes".
+  The configured public nodes are `xlayerSettings.rpcUrls` in
+  `config/settings.js` (taken from TapeKit's `XLAYER_MAINNET.rpcs`:
+  `rpc.xlayer.tech`, `xlayerrpc.okx.com`, `xlayer.drpc.org`,
+  `196.rpc.thirdweb.com`). There is no separate allowlist; the same list is
+  Y3's RPC exclusion.
+  - Wallet-mediated reads (`window.ethereum.request(...)`, providers built on
+    `window.ethereum`) are not outside references.
+  - A literal request to a configured node (`fetch`, XHR, Axios,
+    `JsonRpcProvider`/`Web3`/viem `http()` and similar, or a node URL in
+    code or JSON) is an allowed read. It is reported as
+    `configuredNodeReads` evidence with a note, and does not stop YES. A
+    match needs the same scheme, host and path (trailing slash ignored), so a
+    look-alike host or another path on a node host does not match.
+  - A hyperlink, `<script src>` or other resource on a node host is still an
+    outside reference, and so is a WebSocket to it (Y4 is unchanged).
+  - **Unconfigured RPC endpoints** are treated conservatively as outside
+    references (NO): only the configured list is approved.
+  - **Dynamic or unresolved endpoints** (a provider, transport or `fetch`
+    whose endpoint is a variable, or `http()` with no endpoint) are
+    unclassified, so the assessment is UNKNOWN unless an outside reference
+    already makes it FOUND.
+
+  Y3 and Y4 are unchanged: Y3 still excludes the configured nodes and still
+  flags unconfigured RPC endpoints and external APIs; Y4 still flags every
+  live connection.
+- **Fully on-chain** (`facts.fullyOnChain`): the badge-level claim.
+  `docs/04-FACTS-AND-LINKS.md` (and TapeKit SPEC §8) grants the "100%
+  on-chain" badge only if the HTML and CSS reference nothing outside *and*
+  "no outside request was blocked while it ran". `assessFullyOnChain()`
+  combines the static assessment with runtime gateway evidence:
+  - **NO:** the static assessment is `FOUND`, or authoritative gateway
+    evidence records a blocked outside request;
+  - **YES:** the static assessment is `NONE_FOUND` *and* authoritative
+    gateway evidence confirms zero blocked outside requests over a complete,
+    dated observation period;
+  - **UNKNOWN:** anything else: incomplete inspection, an unresolved dynamic
+    reference, or gateway evidence that is missing or incomplete. A zero from
+    an incomplete observation is missing telemetry, not a confirmed zero.
+
+  The result carries `staticStatus`, `runtime` (`status` of
+  `UNAVAILABLE`, `INCOMPLETE`, `NONE_BLOCKED` or `BLOCKED`, with
+  `source`, the observation period and any blocked requests), evidence and a
+  note.
+
+  Evidence validation (only for a source in the accepted list): a non-empty
+  `blockedRequests` list or a positive integer count is `BLOCKED` (NO), even
+  from a partial observation. Missing or any other malformed
+  `blockedRequests` is `INCOMPLETE`, never zero. An empty list is
+  `NONE_BLOCKED` only when `complete === true`, both observation dates parse
+  and the start is no later than the end; otherwise `INCOMPLETE`. Evidence
+  from any other source is ignored, whether it claims blocked requests or
+  none.
+
+  **Gateway evidence source: none exists.** The TapeKit Service Worker
+  gateway (`TapeKit/sw-gateway/sw.js`) blocks outside requests and records
+  them from CSP reports, but only in the visitor's own browser, in Service
+  Worker memory for that session, shown on that browser's `/.tape/status`
+  page and lost when the worker restarts. No stored, per-site record exists
+  that TapeVerdict can read without running the site, and neither the schema
+  nor the Phase 3 metadata holds one. `GATEWAY_EVIDENCE_SOURCES` is therefore
+  empty: gateway evidence from any other source is treated as unavailable,
+  and the status is never YES. A site whose files reference nothing outside
+  is reported as UNKNOWN with the note "The stored files reference nothing
+  outside, but no TapeOut gateway record of blocked requests is available, so
+  the runtime condition could not be verified." No zero-blocked result is
+  fabricated, no network integration was added, and sites are never run or
+  rendered to collect runtime evidence. A source may be registered only once
+  a real, stored gateway record exists.
+- **Files:** `total` (current, non-removed), `checked` (verified and all nine
+  checks complete), `binarySkipped`, `notChecked`, and `checkedBytes` (the
+  sum of recorded sizes of checked files only, a BigInt string above
+  `Number.MAX_SAFE_INTEGER`).
+- **Last changed:** the Site's `lastChanged`, which Phase 3 sets only when
+  files are new, changed or removed. The rating step never writes it.
+- **Last checked:** the inspection time, written to `Site.lastChecked`, with
+  `lastInspectionComplete` false for a partial attempt.
+
+### Report structure
+
+`buildSiteReport()` returns:
+- `site`, `effectiveColour`, `automaticColour`, `colourText`,
+  `manualOverride`, `reviewedByHand` and `colourReason`;
+- `signs` (each with id, check ID, level, English and Chinese reason, file ID,
+  file path and evidence), `historicalSignCount` and `historicalSigns`;
+- `inspection` (`complete`, `status`, `incompleteReasons`,
+  `inventoryStatus`);
+- `facts` (`usesWallet`, `staticReferences`, `fullyOnChain`, `files`, `lastChanged`,
+  `lastChecked`, `lastInspectionComplete`).
+
+A bounded copy is stored in the new `Site.reportFacts`. `calculateSiteRating()`
+is the pure colour function, and `rateSite()` runs inspect → rate → persist.
+
+### Schema migration
+
+`prisma/migrations/20261124120000_phase4_site_rating` is additive only:
+- `Site.overrideColour`, `Site.autoColour`, `Site.inventoryStatus` and
+  `Site.reportFacts`, all nullable;
+- `Sign.contentSha256`, nullable;
+- a new `FileCheckRun` table.
+
+It was generated by a schema-to-schema diff without touching any database, and
+it has **not been applied**. It must be applied before the rating step or the
+shared persistence path writes to a real database.
+
+### Tests
+
+`scripts/phase4-rating.test.js` uses synthetic Sites, Files, Signs and runs,
+an in-memory database stand-in and temporary storage. It covers:
+- the full precedence matrix (20 cases plus unknown inventory, unsupported
+  files and empty sites);
+- conservative Phase 3 inventory outcomes;
+- sign freshness, including content changes, rescans, removed, unverified,
+  legacy and tampered files;
+- manual overrides in every direction, persistence, recomputation, clearing
+  and a race with a late override;
+- reason and evidence presentation, and that "safe" never appears;
+- file counts and bytes;
+- end-to-end inspection with all nine real checks, idempotence, detector
+  failures and limits (including a real R3 cap);
+- the wallet-use and fully-on-chain facts, timestamps and partial attempts;
+- sign preservation on detector failure with unchanged content (RED stays,
+  failure disclosed) and changed content (old RED historical, GREY), and
+  successful re-analysis keeping history with new signs on the new hash;
+- the configured-node matrix: configured node only, wallet reads, external
+  hyperlink, API and WebSocket, unconfigured and look-alike RPC endpoints,
+  dynamic endpoints, a configured node plus a hyperlink, no Y3 sign for a
+  configured node, and unchanged Y3/Y4 results;
+- the fully-on-chain status: a clean site with no gateway evidence source is
+  UNKNOWN (and a self-reported zero is ignored); missing and incomplete
+  telemetry are UNKNOWN; a confirmed blocked request, an external hyperlink,
+  CSS resource, API call or WebSocket is NO; configured-node reads, wallet
+  reads and inert URL examples are allowed but still UNKNOWN without gateway
+  evidence; dynamic endpoints stay UNKNOWN. Evidence validation (missing,
+  counted, malformed, undated, invalidly dated, reversed and partial
+  evidence) uses a test-only source name passed directly to the pure
+  function, which reaches YES only there; untrusted claims of blocked or zero
+  requests are ignored by both the pure function and `buildSiteReport()`,
+  which accepts no source list.
+
+### Known limitations
+
+- Real sites stay GREY until Phase 5 records per-site inventory outcomes.
+- Unsupported file types make a site GREY by design. Some live sites with
+  `.txt`, `.md` or source-map files will be GREY until those types are
+  reviewed.
+- The fully-on-chain status cannot be YES for any site until an
+  authoritative, stored TapeOut gateway blocked-request record exists.
+- The static assessment is UNKNOWN whenever an external URL's role cannot be
+  established statically, including a configured node URL that only reaches
+  a provider through a variable.
+- An unconfigured RPC endpoint makes the fact NO even if it is a genuine
+  public X Layer node; adding it to `xlayerSettings.rpcUrls` would also
+  change Y3.
 
 ## Next
 
