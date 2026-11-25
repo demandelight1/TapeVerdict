@@ -46,6 +46,86 @@ Build the scanner step that finds all TapeOut sites on X Layer and saves them in
 - **Final activity totals:** After Scan #16, the inventory contained 63 active and 21 inactive sites. All 84 were checked; the run had zero RPC/discovery failures. The scanner uses `DomainBinding.isLive(canonicalName, container) OR isContainerLive(container)`; only two successful `false` results classify a site as inactive. An unreadable/invalid result is recorded as a failure and is not accepted as inactive. Activity can change over time.
 - **Final verification run:** Scan #16 completed at pinned block 76,196,606 (2026-11-18 02:02 UTC): 84 found, 84 checked, 0 added, 84 updated, zero failures. PostgreSQL had 63 active and 21 inactive sites, no duplicate names, no duplicate containers, and no missing container addresses.
 
+## Discovery reliability (after Scan #32)
+
+Full Scan #32 (2026-11-25) recorded discovery failures while this computer had no network (Wi-Fi dropped at 03:16 UTC and stayed down) and then slept on a critical battery. That count was 346, but it double-counted. Only 98 failure samples were kept, all `isOpened` checks on processor 323, tokens 119–216. The remaining failures were never sampled, so the full set is not known. Live probes afterwards showed all four endpoints answering and agreeing. Phase 2's retries lasted only seconds, so the outage used up whatever checks were in progress. `lib/phase2-recovery.js` and `runRequests` in `lib/phase2-run.js` now handle this.
+
+### Agreement is unchanged
+
+- **Quorum:** every read is still decided by TapeKit's `rpc.many`, which accepts an answer only when **two independent operators** return identical results.
+- **Operators:** the four configured endpoints belong to two operators:
+  - **OKX:** `rpc.xlayer.tech`, `xlayerrpc.okx.com`, and `196.rpc.thirdweb.com`, which TapeKit treats as an OKX forwarder;
+  - **dRPC:** `xlayer.drpc.org`.
+
+  The three OKX endpoints count as **one** operator, so dRPC must always agree with OKX.
+- **Two failure kinds stay distinct:**
+  - `rpc.short`: not enough agreeing answers. This can be retried.
+  - `rpc.conflict`: valid answers disagree. The exact conflicting read (TapeKit names it) is isolated and stays unresolved. It is **never retried into acceptance**, neither within the in-group retries nor in recovery. The other reads in its group continue normally.
+
+### Failed-check ledger
+
+Every check that still fails after the in-group retries is recorded in a complete ledger, with no size limit. Each entry keeps:
+- the stage, processor and token;
+- the method and exact arguments, including the pinned block;
+- the error category and whether it can be retried;
+- TapeKit's per-node error messages, sanitized and marked **not attributed**: TapeKit does not say which endpoint produced each message;
+- a per-endpoint snapshot from TapeKit's statistics (operator, last error, rate limiting, cooldown);
+- first and last failure times, attempts, and whether and when it was resolved.
+
+Recovery and the final unresolved count use this ledger, never the bounded samples.
+
+**Accounting corrections:**
+- **Counted once.** A failed check is counted once: earlier the request runner and the result processing each counted it.
+- **Innocent reads stay successful.** `rpc.many` rejects a whole group when one read lacks agreement, so failing groups are now halved down to single reads. Only reads that fail on their own are recorded; agreed reads in the same group stay successful.
+
+### Recovery passes
+
+- **When:** after each discovery stage, only that stage's **unresolved, retryable** reads are asked again, after **30 s** and then **120 s**.
+- **Same reads:** each retry uses the original method, arguments and **pinned block**, through the same `rpc.many`.
+- **Nothing else repeats:** successful reads are not repeated, processors are not re-enumerated, and other operations are not repeated.
+- **Same pacing:** recovery groups run one at a time, with the normal group size, pacing, request timeouts and TapeKit's provider cooldown.
+- **Budget:** recovery waiting is capped at **900 s per discovery run**.
+
+### Client-offline detection
+
+TapeKit reports network failures only as the text "fetch failed". A separate probe therefore sends one small `eth_chainId` request to each endpoint in parallel, taking **at most 5 s**, and reads the real error codes (`ENOTFOUND`, `EAI_AGAIN`, `ECONNREFUSED`, `ECONNRESET`, `ENETUNREACH`, `EHOSTUNREACH` and similar).
+
+- **Offline means every operator unreachable.** The computer counts as offline only when **every operator** has every one of its endpoints failing with such a transport error.
+- **Not proof of offline:** HTTP 429, HTTP 5xx, JSON-RPC errors, timeouts and unclassified errors.
+- **One provider down** is not offline. Quorum still applies and recovery handles it.
+
+The probe runs at the first lack of agreement in each group, before retries or subdivision, and before each recovery pass.
+
+**While offline:**
+- Discovery waits **15, 30, 60, 120, 120, 120 and 120 s**, re-probing after each wait.
+- Total offline waiting is capped at **600 s per discovery run**.
+- When connectivity returns, the exact unresolved reads resume.
+- When the budget is spent, further reads are recorded as `client-offline` without being requested again.
+
+### Diagnostics
+
+`runDiscovery` returns `unresolvedChecks` and `diagnostics`, which the Phase 2 CLI stores in `Scan.errors` and Phase 5 stores in `Scan.details.discovery`. They include:
+- totals: checks, successful, failed, unresolved, and resolved by recovery;
+- counts by category and kinds of endpoint error;
+- rate-limited requests;
+- failures per processor, stage and operator (an operator counts once however many of its endpoints failed);
+- first and last failure, and the pinned block and its age;
+- recovery passes and offline episodes;
+- up to 100 unresolved samples.
+
+Failure and warning samples have **separate** limits of 100 each; the counts are always exact.
+
+Per-operator statistics only cover what TapeKit exposes: HTTP and network failures appear in its endpoint statistics, but JSON-RPC errors inside a successful response do not.
+
+### Outcomes and limitations
+
+- **PARTIAL:** any unresolved required read keeps discovery **PARTIAL**. COMPLETE needs every check agreed and no other failure.
+- **Sites are protected.** A failed read never marks a site inactive. Existing Site records are left untouched when discovery is incomplete, and no site is written from an unresolved read.
+- **Bootstrap reads have no recovery.** Chain ID, contract code, the registry deployment-block search, implementation slots, the pinned block and the log probe can still stop discovery as **FAILED**. Phase 5 then continues with the Site rows already known.
+- **Event-log discovery** (Method 1, not used in production) does not have this recovery.
+- **More requests per failing read.** Halving to single reads means a persistently failing read is retried at each halving level, about 3 attempts per level.
+- **Not yet tried live.** These changes are covered by synthetic tests (`scripts/phase2-recovery.test.js`, run with `npm run phase2:test`) and have **not yet been exercised in a live discovery run**.
+
 ## Next
 
 Do not begin Phase 3 as part of this closure task.

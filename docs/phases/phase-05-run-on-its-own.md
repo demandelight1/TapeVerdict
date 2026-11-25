@@ -44,7 +44,7 @@ No detector, colour rule or schema changed.
 1. **Lock.** Acquire the global scan lock and confirm it is held. If another scan holds it, the run stops with "Scan not started" and records nothing.
 2. **Stale scans.** Mark any leftover `RUNNING` Scan rows as `ABANDONED`. This is safe because every scan writer holds the lock, so such rows belong to dead processes.
 3. **Scan row.** Create one Scan row with `status: "RUNNING"` and `scanType` `"FULL"` for a full run or `"SCOPED"` for a `--site` or `--limit` run.
-4. **Discovery** (full scope only). A discovery failure is recorded, and the scan continues with the Site rows already known. The scan can then no longer be COMPLETE.
+4. **Discovery** (full scope only). A discovery failure is recorded, and the scan continues with the Site rows already known. The scan can then no longer be COMPLETE. Phase 2 retries unresolved reads in bounded recovery passes and pauses (within a time limit) if this computer is offline; see "Discovery reliability" in [phase-02-find-sites.md](./phase-02-find-sites.md).
 5. **Load sites.** Load the X Layer Site rows in scope.
 6. **Per site,** with at most two sites at a time by default:
    1. Phase 3 reads the site's files. It always runs: it refreshes activity, fingerprints and the inventory.
@@ -223,9 +223,11 @@ Existing Scan fields keep their established meanings:
 | `sitesWithContentIssues` / `filesWithContentIssues` | sites, and files, with at least one current file in an expected content outcome; no effect on scan status |
 | `sitesWithRetrievalIssues` / `filesWithRetrievalFailures` | sites, and files, with at least one current file in `FAILED_RETRIEVAL` (operational) |
 | `siteErrors` | sites with at least one operational failure of any kind; each site counts once, however many failures it had |
-| `discoveryErrors` | Phase 2 failure count |
+| `discoveryErrors` | Phase 2 failure count (each failed check counted once) |
 | `fatalErrors` | 1 if a process-wide failure stopped the run |
 | `abandonedScans` | stale `RUNNING` rows marked `ABANDONED` |
+
+`Scan.details.discovery` also keeps Phase 2's `unresolvedChecks` and `diagnostics` (complete failure counts, recovery and offline episodes, bounded samples), described in [phase-02-find-sites.md](./phase-02-find-sites.md).
 
 `Scan.errors` holds `{ count, samples, siteErrors, discoveryErrors, fatalErrors }`, where `count` is the number of failure events. There are at most 100 samples, each `{ stage, code, siteId, address, context, message }`, with stage `DISCOVERY`, `INVENTORY`, `RETRIEVAL`, `RATING` or `SCAN`. Messages are cut to 300 characters, with control and bidirectional characters removed. Database URLs, credentials, bearer tokens and 64-hex values are redacted. Stack traces, file contents, headers and connection strings are never stored. Content outcomes are not error samples.
 
