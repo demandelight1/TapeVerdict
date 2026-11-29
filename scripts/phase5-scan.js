@@ -80,8 +80,14 @@ try {
   } else {
     const scope = result.scope.fullInventory ? "full scan" : `scoped scan (${result.scope.type.toLowerCase()}; not a full inventory scan)`;
     console.log(`Scan #${result.scanId} ${result.status.toLowerCase()}: ${scope}`);
-    console.log(JSON.stringify({ counters: result.counters, discovery: result.discovery, abort: result.abort, errors: result.errors }, null, 2));
+    console.log(JSON.stringify({ counters: result.counters, discovery: result.discovery, trust: result.trust, abort: result.abort, errors: result.errors }, null, 2));
     exitCode = result.status === SCAN_STATUS.COMPLETE ? 0 : interrupted ? 130 : 1;
+    if (result.trustFailure) {
+      // Distinct from an ordinary failure: a person must review the factory.
+      console.error(`FACTORY TRUST FAILURE (${result.trustFailure.kind}, ${result.trustFailure.code}): ${result.trustFailure.message}`);
+      console.error("No files were retrieved, no site was rated and no Site record was updated. Run `npm run factory:review` and `npm run processors:review`.");
+      exitCode = 3;
+    }
   }
 } catch (error) {
   console.error(`Scan failed: ${errorMessage(error)}`);

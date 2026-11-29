@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Public link test page</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; background: #f4f6f5; color: #18201d; }
+  main { max-width: 640px; margin: 0 auto; padding: 32px 16px; }
+  h1 { font-size: 24px; margin: 0 0 6px; }
+  p { line-height: 1.5; }
+  .note { color: #4b5752; font-size: 14px; }
+  form { display: grid; gap: 8px; margin: 20px 0; }
+  label { font-weight: 600; font-size: 13px; }
+  input { height: 44px; padding: 0 12px; border: 1px solid #b9c3be; border-radius: 8px; font: inherit; font-family: ui-monospace, Consolas, monospace; }
+  button { height: 44px; border: 0; border-radius: 8px; background: #18201d; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  .card { padding: 18px; border-radius: 12px; background: #fff; border: 1px solid #d6ddd9; display: grid; gap: 8px; }
+  .pill { display: inline-block; width: fit-content; padding: 4px 12px; border-radius: 999px; font-weight: 700; font-size: 14px; border: 2px solid currentColor; }
+  .GREEN { color: #1a7f37; } .YELLOW { color: #7a5d00; background: #fff6cc; } .RED { color: #c62828; } .GREY { color: #5f6b66; } .NOT_CHECKED { color: #5f6b66; border-style: dashed; }
+  .error { border-color: #e2b4b4; background: #fff5f5; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 14px; }
+  dt { color: #4b5752; }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  .lang { display: flex; gap: 4px; justify-content: flex-end; margin-bottom: 12px; font-size: 14px; }
+  .lang a { padding: 4px 10px; border-radius: 999px; color: #18201d; text-decoration: none; border: 1px solid #b9c3be; }
+  .lang a[aria-current=true] { background: #18201d; color: #fff; }
+  .lang[hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <nav class="lang" aria-label="Language" id="lang-nav"><a href="#" data-lang="en" lang="en">English</a><a href="#" data-lang="zh" lang="zh-Hans">中文</a></nav>
+  <h1 data-i18n="title">Public link test page</h1>
+  <p class="note" data-i18n="intro">
+    This page is a stand-in for another app. It has no database access: it only calls TapeVerdict's public link
+    <code>GET /api/v1/sites/{address}</code> from the browser and shows what comes back.
+  </p>
+  <form id="form">
+    <label for="address" data-i18n="address">Site address</label>
+    <input id="address" name="address" value="1.2.344.tape" autocomplete="off" spellcheck="false" required>
+    <label for="api" data-i18n="server">TapeVerdict server (leave empty for this one)</label>
+    <input id="api" name="api" placeholder="http://localhost:3000" autocomplete="off" spellcheck="false">
+    <button type="submit" data-i18n="show">Show rating</button>
+  </form>
+  <div id="result" class="card" role="status" aria-live="polite" data-i18n="prompt">Enter an address and press "Show rating".</div>
+  <p class="note" id="source"></p>
+</main>
+<script src="/api-demo.js"></script>
+</body>
+</html>

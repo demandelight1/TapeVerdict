@@ -1069,6 +1069,33 @@ Files Phase 3 classifies as binary/media (images, audio, video, fonts, PDF,
 WASM, gzip) are counted separately as intentional skips and do not make a
 site GREY. Historical `REMOVED` files are ignored for completeness.
 
+**Untyped files (Phase 9, Priority 1).** A file declared
+`application/octet-stream` without a supported text extension is a
+"candidate". `classifyInventoryFile` classifies it **only** from the
+content-based status Phase 3 persisted after `verifyReadResult`
+(`CANDIDATE_OUTCOMES` in `lib/phase3-files.js`). It never falls back to
+binary from the name or MIME, so the legacy `SKIPPED_BINARY`, `PENDING` and
+every retrieval or integrity outcome mean the content was never identified.
+
+The outcomes:
+- `SKIPPED_BINARY_VERIFIED` is an intentional skip.
+- `SKIPPED_EXECUTABLE`, `SKIPPED_ARCHIVE` and `SKIPPED_COMPRESSED` are
+  visible facts (`NOT_INSPECTED_FACT`, counted in `facts.files.notInspected`
+  and mentioned in a GREEN reason), not incomplete.
+- These make the inspection incomplete, each with its own reason:
+  - `FILE_UNSUPPORTED_TEXT`;
+  - `FILE_AMBIGUOUS_CONTENT`;
+  - `FILE_COMPRESSED_USED`, `FILE_ARCHIVE_USED` and
+    `FILE_EXECUTABLE_USED` (payloads the site's own verified code uses);
+  - `FILE_NOT_VERIFIED` / `FILE_TOO_LARGE` (never identified).
+- Candidates are never passed to the danger checks.
+
+Report facts are version 3. `facts.files` adds `mediaSkipped` (declared media
+types), `otherBinarySkipped` (content-identified binaries) and `notInspected`
+(`executable`, `archive`, `compressed`). Version 2 reports fail
+`isSafelyUnchanged` (`OLD_REPORT_FORMAT`), and `lib/phase3-files.js` is in
+the ruleset closure, so the next authorised scan re-rates every site.
+
 **Inventory source.** Phase 3 computes per-site manifest completeness in
 `processSiteFiles` (truncated, empty, invalid paths, unreadable manifest)
 but persists only a GREY colour, which aggregation would overwrite.

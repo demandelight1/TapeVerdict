@@ -126,6 +126,63 @@ Per-operator statistics only cover what TapeKit exposes: HTTP and network failur
 - **More requests per failing read.** Halving to single reads means a persistently failing read is retried at each halving level, about 3 attempts per level.
 - **Not yet tried live.** These changes are covered by synthetic tests (`scripts/phase2-recovery.test.js`, run with `npm run phase2:test`) and have **not yet been exercised in a live discovery run**.
 
+## Factory trust guard (after the factory trust audit)
+
+Discovery now runs only against a reviewed identity of the processor factory. The policy is held in two version-controlled files:
+
+- `config/factory-trust.json` records the following. Approving an implementation records a reviewed identity, **not** proof that its code is safe. Implementation `0x336e…ae2a` has no verified source.
+  - the factory proxy and its code hash;
+  - the EIP-1967 slots, with admin and beacon expected to be zero;
+  - the approved implementations, each with a code hash, install block, install transaction, source status and limitation;
+  - `expectedIsSealed`;
+  - the owner Safe: code, singleton, version, threshold, signers, modules, guard and fallback handler;
+  - the processor beacon and implementation;
+  - the allowed processor proxy code, with executable fingerprints;
+  - the companion beacons and their proxy code;
+  - the approved baseline digest.
+- `config/processor-baseline.json` lists exactly the approved processors:
+  - indexes 0–452, each with its address and code hash;
+  - evidence block 76,967,411 and its hash, with `observedCpuCountAtEvidenceBlock` 455;
+  - `pendingIndices` [453, 454];
+  - a Keccak-256 digest of the canonical JSON of every field except `integrity`. It is currently `0x25a9001f…53a3`. It replaced the audit proposal's `0x5b3ac55b…417a` after the structure was finalised; the reason is recorded in both files.
+
+**No automatic approval.** Every `approval` (`approvedBy`, `approvedAt`) is empty in the committed files. Until a person fills them in, runtime validation stops with `trust-approval-missing`, so **discovery and full scans cannot run.**
+
+**Where it runs.** After the chain-ID check, block pinning and network verification, and before:
+- the registry deployment search;
+- any enumeration result being accepted;
+- any Site write.
+
+All trust reads use the pinned block and the existing two-operator quorum and recovery passes. Discovery then enumerates only the verified list. Method 1 (event logs) is disabled until it cross-checks every processor against the baseline.
+
+**What stops discovery.** Each of these raises a `TrustError` (`configuration`, `violation` or `unverified`), and nothing is written:
+- a changed implementation, proxy code or slots, owner, Safe (signers, threshold, singleton, modules, guard, fallback handler), `isSealed` or beacon;
+- a reduced or increased `cpuCount`;
+- a changed, reordered or duplicated `cpuAt` entry;
+- `isCPU` false;
+- an unknown beacon;
+- unexpected processor code;
+- non-zero processor proxy slots;
+- a companion where a processor is expected;
+- an unreadable, reverted or unagreed read;
+- a missing, invalid or modified configuration file.
+
+The baseline is never repaired or extended automatically. The TapeKit factory-seal warning is unchanged.
+
+**Phase 5.**
+- **Trust failure:** the scan ends **FAILED** with a `TRUST` error and a `trustFailure` result. There is no retrieval, no rating and no Site update, and the Scan record and diagnostics are kept. The CLI exits with code 3.
+- **Scoped scans, or a discovery that failed before trust:** the factory and each target processor (index, address, beacon, slots, code) are verified before Phase 3.
+- **Ordinary discovery failures:** behaviour is unchanged.
+
+**Operator tools.** All are read-only and never change `config/`:
+- `npm run processors:review -- --from 453`: identity, code, slots, deployment block and transaction, companion, tokens, opened sites with file counts and activity reads, and database references.
+- `npm run factory:review`: implementation and upgrade history, Safe, heuristic selector view, enumeration, newly created contracts, and differences from the configuration. It writes a proposal only.
+- `npm run processors:digest`: prints the canonical digest.
+
+Reports are written to `.tapeverdict-data/reviews/`.
+
+Tests: `scripts/phase2-trust.test.js` (synthetic; fixture `scripts/phase2-trust-fixture.js`), plus trust cases in the Phase 2 recovery and Phase 5 suites.
+
 ## Next
 
 Do not begin Phase 3 as part of this closure task.

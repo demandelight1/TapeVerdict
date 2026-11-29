@@ -209,3 +209,28 @@ Phase 3 acceptance is complete. Phase 4 has not been started; proceed only under
 ## Later change (Phase 5)
 
 The scans above were recorded when Phase 3 still wrote `Site.colour = GREY` and `Site.lastChecked`. Since Phase 5, Phase 3 writes neither: Phase 4 alone sets the colour (respecting manual overrides) and the last-checked time. Phase 3 still records every file outcome and now returns an explicit inventory outcome (`enumeration` and `reconciliation`); see [phase-05-run-on-its-own.md](./phase-05-run-on-its-own.md). File retrieval, verification and storage are unchanged.
+
+## Later change (Phase 9, Priority 1): untyped `application/octet-stream` files
+
+Phase 9 found 359 files declared `application/octet-stream` that were skipped as binary without ever being read. They included shell scripts, PHP, SQL, licences, and compressed application code that a verified loader decompresses and runs. The skip rule assumed such files were harmless, which allowed false GREEN ratings.
+
+`application/octet-stream` is now treated as **no type information**, not as proof of binary content:
+
+- `classifyFile` returns `candidate` for an octet-stream file without a supported text extension (`.html .htm .js .mjs .cjs .css .json .webmanifest .svg`). A binary-looking extension alone is not proof. Specific declared types (`image/*`, `audio/*`, `video/*`, `font/*`, `application/pdf`, `application/wasm`, `application/gzip`) keep the intentional skip, and octet-stream files with a supported text extension are still read and checked as before.
+- `processSiteFiles` processes candidates **after** every other file. Each one goes through the unchanged fingerprint check, `maxTextFileBytes` limit (2 MiB, unchanged), inactive-site rule, download and `verifyReadResult`. Only verified bytes are classified, by `classifyVerifiedContent`:
+  - Readable text is decided first: valid UTF-8, no NUL, at most 1% control characters. It is never treated as binary, even if it starts with an ASCII "magic" string.
+  - Otherwise, known signatures decide: passive binary (PNG, JPEG, GIF, WebP, BMP, ICO, ISO media, WebM, WOFF/WOFF2, TrueType/OpenType, Ogg, FLAC, MP3, AAC, WAV, AVI, PDF, `.DS_Store`), executable (WebAssembly), compressed (gzip, zstd, xz, bzip2) or archive (zip, 7z, rar, tar, gzipped tarballs).
+  - UTF-16 or UTF-32 byte-order marks, and anything unrecognised, are ambiguous.
+- `assessPayloadConsumption` decides whether the site's own verified code uses a compressed, archive or WebAssembly payload. It requires **both** a reference to the payload (path or file name, in verified HTML, JS, SVG, JSON or CSS) **and** matching decoding machinery in verified HTML, JS or SVG: `DecompressionStream`, inflate/gunzip libraries, zip/tar extractors, or `WebAssembly.instantiate`/`compile`/`Module`. It is never inferred from the extension.
+- The persisted statuses are strings in the existing `File.downloadStatus` column, which has no CHECK constraint or enum, so no migration was needed. Each candidate's verified bytes are stored like text files (`storagePath`, `contentSha256`, `integrityStatus = VERIFIED`) for re-use, and `downloadError` holds the content note and any consumption evidence:
+
+| Status | Meaning | Completeness |
+| --- | --- | --- |
+| `SKIPPED_BINARY_VERIFIED` | Content is a recognised passive binary format | Intentional skip |
+| `SKIPPED_EXECUTABLE` / `SKIPPED_ARCHIVE` / `SKIPPED_COMPRESSED` | Not inspected; no inspected code uses it | Visible fact, not incomplete |
+| `SKIPPED_EXECUTABLE_USED` / `SKIPPED_ARCHIVE_USED` / `SKIPPED_COMPRESSED_USED` | Not inspected; the site's code loads, extracts or decompresses it | **Incomplete** |
+| `SKIPPED_UNSUPPORTED_TEXT` | Readable text in a format no danger check can inspect (no exemption for licences or documents) | **Incomplete** |
+| `SKIPPED_AMBIGUOUS` | Neither readable text nor a recognised format | **Incomplete** |
+| Size, fingerprint, integrity or retrieval outcomes | As before | **Incomplete** |
+
+Text that no detector supports is **never** passed to the detectors as if it were a supported type, so a zero-finding result can never stand in for inspection. Support for `.txt`/`.md` and decompress-and-scan of payloads are separate, future tasks.

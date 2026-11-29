@@ -15,6 +15,7 @@ import {
   OFFLINE_DELAYS_MS,
   RECOVERY_DELAYS_MS,
 } from "../lib/phase2-recovery.js";
+import { makeTrustChain, syntheticTrust } from "./phase2-trust-fixture.js";
 
 // Everything here is synthetic. TapeKit's real createRpc (and its two-operator
 // quorum) runs against a fake X Layer chain served through an injected
@@ -40,10 +41,17 @@ const isOpenedData = (processor, token) => encodeAddressUintCall(SEL.isOpened, p
 function makeWorld({ count = 388, nextIds = { 10: 3, 323: 5, 344: 1, 387: 1 }, opened = ["10.2", "323.3", "344.1", "387.1"], inactive = ["323.3"], hooks = {} } = {}) {
   const world = { clock: Date.now(), sleeps: [], markers: [], requests: [], hooks, nextIds, opened: new Set(opened), inactive: new Set(inactive) };
   const byAddress = new Map(Array.from({ length: count }, (_, index) => [processorAddress(index), index]));
+  // Synthetic factory trust: an approved policy for exactly these processors,
+  // answered by the same fake chain (so trust reads share quorum and recovery).
+  const processors = Array.from({ length: count }, (_, index) => processorAddress(index));
+  world.trustChain = makeTrustChain({ processors });
+  world.trustPolicy = syntheticTrust({ processors });
   const wordsOf = (data) => (data.slice(10).match(/.{64}/g) ?? []).map((chunk) => BigInt(`0x${chunk}`));
   world.respond = (url, request) => {
     const custom = hooks.override?.(url, request, world);
     if (custom) return custom;
+    const trusted = world.trustChain.respond(request);
+    if (trusted) return trusted;
     const [first, block] = request.params ?? [];
     switch (request.method) {
       case "eth_chainId": return { result: "0xc4" };
@@ -139,7 +147,7 @@ async function discover(world, { prisma = memoryPrisma(), connectivity = "defaul
   const base = testRpc(world);
   const rpc = wrap ? wrap(base) : base;
   const probe = connectivity === "default" ? createConnectivityProbe({ urls: base.urls, operatorOf: base.operatorOf, fetchImpl: world.fetch, timeoutMs: 1_000 }) : connectivity;
-  const result = await runDiscovery({ prisma, rpc, sleep: world.sleep, now: world.now, connectivity: probe });
+  const result = await runDiscovery({ prisma, rpc, sleep: world.sleep, now: world.now, connectivity: probe, trust: world.trustPolicy });
   return { result, prisma, rpc };
 }
 
@@ -456,4 +464,35 @@ test("regression B: agreed reads in a failed batch stay successful, uncounted an
   for (const [processor, token] of [[10, 1], [10, 2], [10, 3], [323, 1], [323, 2], [323, 3], [323, 5], [344, 1], [387, 1]]) {
     assert.equal(isOpenedRequests(world, recoveryStart).filter((request) => request.params[0].data.toLowerCase() === isOpenedData(processor, token)).length, 0, `${processor}.${token} not retried`);
   }
+});
+
+// ---------------------------------------------------------------- factory trust (full discovery world)
+
+test("trust: a complete discovery enumerates exactly the verified processor list at the pinned block", async () => {
+  const world = makeWorld();
+  const { result } = await discover(world);
+  assert.equal(result.status, "COMPLETE");
+  assert.equal(result.trustFailure, null);
+  assert.equal(result.trust.verified, true);
+  assert.equal(result.trust.approvedProcessors, 388);
+  assert.deepEqual(result.trust.processors.slice(0, 2), [{ index: 0, address: processorAddress(0) }, { index: 1, address: processorAddress(1) }]);
+  assert.deepEqual([...world.trustChain.state.blocks], [`0x${BigInt(result.trust.block).toString(16)}`], "every trust read used the one pinned block");
+  // The trust reads finished before the first site-enumeration read.
+  const firstOpener = world.requests.findIndex((request) => request.method === "eth_call" && request.params[0].to.toLowerCase() === C.opener);
+  const lastSafe = world.requests.findLastIndex((request) => request.method === "eth_call" && request.params[0].to.toLowerCase() === world.trustPolicy.factoryTrust.owner.address);
+  assert.ok(lastSafe >= 0 && firstOpener > lastSafe, "factory identity is verified before enumeration");
+});
+
+test("trust: a new unapproved processor stops a full discovery with no Site write and no enumeration", async () => {
+  const world = makeWorld();
+  world.trustChain.state.table.push(processorAddress(388));
+  world.trustChain.state.codes.set(processorAddress(388), world.trustChain.state.codes.get(processorAddress(0)));
+  const prisma = memoryPrisma([{ chain: 196, address: "1.2.344.tape", containerAddress: KNOWN["344.1"], active: true }]);
+  const before = JSON.stringify(prisma.sites);
+  const { result } = await discover(world, { prisma });
+  assert.equal(result.status, "FAILED");
+  assert.equal(result.trustFailure.code, "processor-unapproved");
+  assert.equal(prisma.writes.length, 0);
+  assert.equal(JSON.stringify(prisma.sites), before, "existing site untouched");
+  assert.equal(isOpenedRequests(world).length, 0, "no site enumeration after a trust failure");
 });

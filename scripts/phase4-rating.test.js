@@ -15,7 +15,9 @@ import {
   DEFAULT_CHECK_SCANNERS,
   inspectSite,
   inventoryFromPhase3Result,
+  isSafelyUnchanged,
   persistSiteReport,
+  REPORT_FACTS_VERSION,
   rateSite,
   REQUIRED_CHECK_IDS,
   REVIEWED_BY_HAND,
@@ -309,7 +311,7 @@ test("file facts separate checked, binary-skipped, and unchecked files and sum c
     files: [html, js, partial, image, broken, removed],
     checkRuns: runsFor([html, js, partial], { [`${partial.id}:Y2`]: CHECK_RUN_STATUS.LIMITED }),
   });
-  assert.deepEqual(report.facts.files, { total: 5, checked: 2, binarySkipped: 1, notChecked: 2, checkedBytes: 4600 });
+  assert.deepEqual(report.facts.files, { total: 5, checked: 2, binarySkipped: 1, mediaSkipped: 1, otherBinarySkipped: 0, notInspected: { executable: 0, archive: 0, compressed: 0 }, notChecked: 2, checkedBytes: 4600 });
   assert.equal(report.facts.lastChanged.toISOString(), "2026-11-20T10:00:00.000Z");
   assert.equal(report.facts.lastChecked.toISOString(), "2026-11-21T10:00:00.000Z");
   assert.equal(report.facts.lastInspectionComplete, false, "no inspection attempt in this call");
@@ -367,7 +369,7 @@ test("rateSite inspects, runs all nine checks, records runs, and persists GREEN 
     assert.equal(report.effectiveColour, "GREEN");
     assert.equal(report.facts.lastChecked, at);
     assert.equal(report.facts.lastInspectionComplete, true);
-    assert.deepEqual(report.facts.files, { total: 3, checked: 2, binarySkipped: 1, notChecked: 0, checkedBytes: siteRecord.files[0].size + siteRecord.files[1].size });
+    assert.deepEqual(report.facts.files, { total: 3, checked: 2, binarySkipped: 1, mediaSkipped: 1, otherBinarySkipped: 0, notInspected: { executable: 0, archive: 0, compressed: 0 }, notChecked: 0, checkedBytes: siteRecord.files[0].size + siteRecord.files[1].size });
     assert.equal(report.facts.usesWallet.status, "NO");
     assert.equal(report.facts.staticReferences.status, "NONE_FOUND");
     assert.equal(report.facts.fullyOnChain.status, "UNKNOWN", "no gateway record of blocked requests exists");
@@ -1085,4 +1087,121 @@ test("inspectSite only reads content that re-verifies and never inspects removed
     assert.equal(inspection.runs.length, 9);
     assert.deepEqual([...new Set(inspection.runs.map((run) => run.checkId))].sort(), [...REQUIRED_CHECK_IDS].sort());
   });
+});
+
+// ---------------------------------------------------------------- Priority 1: octet-stream candidates
+
+const OCTET = "application/octet-stream";
+const candidate = (pathName, downloadStatus, overrides = {}) => file(pathName, { type: OCTET, downloadStatus, ...overrides });
+
+test("Phase 4 rates untyped files only from Phase 3's verified content classification", () => {
+  const html = file("index.html");
+  const cases = [
+    // [status, expected colour, expected reason code or null, outcome]
+    ["SKIPPED_BINARY_VERIFIED", "GREEN", null, "BINARY_SKIPPED"],
+    ["SKIPPED_EXECUTABLE", "GREEN", null, "NOT_INSPECTED_FACT"],
+    ["SKIPPED_ARCHIVE", "GREEN", null, "NOT_INSPECTED_FACT"],
+    ["SKIPPED_COMPRESSED", "GREEN", null, "NOT_INSPECTED_FACT"],
+    ["SKIPPED_UNSUPPORTED_TEXT", "GREY", "FILE_UNSUPPORTED_TEXT", "NOT_INSPECTED"],
+    ["SKIPPED_AMBIGUOUS", "GREY", "FILE_AMBIGUOUS_CONTENT", "NOT_INSPECTED"],
+    ["SKIPPED_COMPRESSED_USED", "GREY", "FILE_COMPRESSED_USED", "NOT_INSPECTED"],
+    ["SKIPPED_ARCHIVE_USED", "GREY", "FILE_ARCHIVE_USED", "NOT_INSPECTED"],
+    ["SKIPPED_EXECUTABLE_USED", "GREY", "FILE_EXECUTABLE_USED", "NOT_INSPECTED"],
+    // Never verified and classified: incomplete, whatever the name suggests.
+    ["SKIPPED_BINARY", "GREY", "FILE_NOT_VERIFIED", "NOT_INSPECTED"], // legacy record, no fallback to binary
+    ["PENDING", "GREY", "FILE_NOT_VERIFIED", "NOT_INSPECTED"],
+    ["FAILED_RETRIEVAL", "GREY", "FILE_NOT_VERIFIED", "NOT_INSPECTED"],
+    ["INTEGRITY_FAILED", "GREY", "FILE_NOT_VERIFIED", "NOT_INSPECTED"],
+    ["MISSING_FINGERPRINT", "GREY", "FILE_NOT_VERIFIED", "NOT_INSPECTED"],
+    ["SKIPPED_TOO_LARGE", "GREY", "FILE_TOO_LARGE", "NOT_INSPECTED"],
+    ["DOWNLOADED_VERIFIED", "GREY", "FILE_NOT_VERIFIED", "NOT_INSPECTED"], // a candidate is never inspected as text
+  ];
+  for (const [status, colour, code, outcome] of cases) {
+    const untyped = candidate("payload.bin", status);
+    const report = rate({ files: [html, untyped], checkRuns: runsFor([html]) });
+    assert.equal(report.automaticColour, colour, status);
+    const codes = report.inspection.incompleteReasons.map((entry) => entry.code);
+    assert.deepEqual(codes, code ? [code] : [], status);
+    const state = calculateSiteRating({ site: baseSite(), files: [html, untyped], signs: [], checkRuns: runsFor([html]), inventory: COMPLETE })
+      .fileStates.find((entry) => entry.path === "payload.bin");
+    assert.equal(state.outcome, outcome, status);
+    assert.equal(state.checked, false, `${status}: an untyped file is never counted as checked`);
+  }
+});
+
+test("a declared media type keeps the intentional skip; the same name as octet-stream does not", () => {
+  const html = file("index.html");
+  const media = file("logo.png", { type: "image/png", downloadStatus: "SKIPPED_BINARY", integrityStatus: null, contentSha256: null, storagePath: null });
+  assert.equal(rate({ files: [html, media], checkRuns: runsFor([html]) }).automaticColour, "GREEN");
+  const untypedLegacy = candidate("logo.png", "SKIPPED_BINARY", { integrityStatus: null, contentSha256: null, storagePath: null });
+  assert.equal(rate({ files: [html, untypedLegacy], checkRuns: runsFor([html]) }).automaticColour, "GREY");
+});
+
+test("an incomplete untyped file outranks YELLOW but never hides RED", () => {
+  const html = file("index.html");
+  const js = file("app.js");
+  const text = candidate("deploy.sh", "SKIPPED_UNSUPPORTED_TEXT");
+  const yellow = rate({ files: [html, js, text], signs: [sign(js, "Y3", "YELLOW")], checkRuns: runsFor([html, js]) });
+  assert.equal(yellow.automaticColour, "GREY");
+  assert.equal(yellow.signs.length, 1, "YELLOW signs remain listed");
+  const red = rate({ files: [html, js, text], signs: [sign(js, "R3", "RED")], checkRuns: runsFor([html, js]) });
+  assert.equal(red.automaticColour, "RED");
+});
+
+test("file facts and reasons distinguish media, other binary, executable, archive, compressed, text and unknown content", () => {
+  const html = file("index.html", { size: 500 });
+  const files = [
+    html,
+    file("logo.png", { type: "image/png", downloadStatus: "SKIPPED_BINARY", integrityStatus: null, contentSha256: null, storagePath: null }),
+    candidate("sprite.bin", "SKIPPED_BINARY_VERIFIED"),
+    candidate("engine.wasm", "SKIPPED_EXECUTABLE"),
+    candidate("source.zip", "SKIPPED_ARCHIVE"),
+    candidate("data.gz.bin", "SKIPPED_COMPRESSED"),
+  ];
+  const green = rate({ files, checkRuns: runsFor([html]) });
+  assert.equal(green.automaticColour, "GREEN");
+  assert.deepEqual(green.facts.files, {
+    total: 6, checked: 1, binarySkipped: 2, mediaSkipped: 1, otherBinarySkipped: 1,
+    notInspected: { executable: 1, archive: 1, compressed: 1 }, notChecked: 0, checkedBytes: 500,
+  });
+  assert.match(green.colourReason, /3 WebAssembly, archive or compressed files could not be inspected; no inspected code was found to use them\./);
+
+  const grey = rate({ files: [html, candidate("LICENSE", "SKIPPED_UNSUPPORTED_TEXT"), candidate("blob.bin", "SKIPPED_AMBIGUOUS"), candidate("g0.tpk", "SKIPPED_COMPRESSED_USED")], checkRuns: runsFor([html]) });
+  assert.equal(grey.automaticColour, "GREY");
+  assert.equal(grey.facts.files.notChecked, 3);
+  const messages = grey.inspection.incompleteReasons.map((entry) => entry.message).join("\n");
+  assert.match(messages, /LICENSE is readable text in a format the nine danger checks cannot inspect/);
+  assert.match(messages, /blob\.bin has content that is neither readable text nor a recognised file format/);
+  assert.match(messages, /g0\.tpk is compressed content that the site's own code decompresses and uses/);
+  assert.doesNotMatch(`${messages}\n${grey.colourReason}`, /image or media/i);
+});
+
+test("inspectSite never passes untyped (candidate) content to the danger checks", async () => {
+  await withRoot("candidate", async (projectRoot) => {
+    const siteRecord = await storeSite(projectRoot, 81, [
+      { path: "index.html", content: CLEAN_HTML },
+      // Stored and verified bytes that look like a script, but persisted as unsupported text.
+      { path: "evil.bin", type: OCTET, content: "<script>document.cookie</script>", overrides: { downloadStatus: "SKIPPED_UNSUPPORTED_TEXT" } },
+      { path: "engine.wasm", type: OCTET, content: "wasm", overrides: { downloadStatus: "SKIPPED_EXECUTABLE" } },
+      { path: "legacy.bin", type: OCTET, binary: true },
+    ]);
+    const inspection = await inspectSite({ siteRecord, prisma: memoryPrisma({ sites: [{ ...siteRecord, files: undefined }] }), projectRoot, inventory: COMPLETE });
+    assert.deepEqual(inspection.files.map((entry) => [entry.path, entry.outcome]), [
+      ["index.html", "VERIFIED"], ["evil.bin", "NOT_INSPECTED"], ["engine.wasm", "NOT_INSPECTED_FACT"], ["legacy.bin", "NOT_INSPECTED"],
+    ]);
+    assert.equal(inspection.runs.length, 9, "only index.html is run through the nine checks");
+    assert.ok(inspection.runs.every((run) => run.fileId === siteRecord.files[0].id));
+  });
+});
+
+test("reports stored before the octet-stream change are never treated as safely unchanged", () => {
+  assert.equal(REPORT_FACTS_VERSION, 3);
+  const html = file("index.html");
+  const files = [html];
+  const report = rate({ files });
+  const site = { ...baseSite(), autoColour: "GREEN", colour: "GREEN", inventoryStatus: "COMPLETE",
+    reportFacts: { version: 2, inspection: { complete: true }, rulesetVersion: report.rulesetVersion, inventoryDigest: report.inventoryDigest } };
+  const verdict = isSafelyUnchanged({ site, files, signs: [], checkRuns: runsFor(files), phase3Result: { active: true, grey: false, stats: { errorCount: 0 }, inventory: { enumeration: "COMPLETE", reconciliation: "COMPLETE" } } });
+  assert.equal(verdict.safe, false);
+  assert.ok(verdict.reasons.some((entry) => entry.code === "OLD_REPORT_FORMAT"));
 });

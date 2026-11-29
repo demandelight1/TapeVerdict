@@ -60,29 +60,87 @@ The 96,000-byte JavaScript fingerprint mismatch on `10.2.4.tape` is separately r
 
 ## Phase 6. Website: home and report
 
-- [ ] Home page with search, list, filters and totals
-- [ ] Report page for every site
-- [ ] Report appears in under 5 seconds
-- [ ] Unknown address shows a clear message
-- [ ] Reads well on a phone
-- [ ] The word "safe" appears nowhere
+> Started under a documented, temporary deviation approved for the 2026-11-26 review: Phase 5 is **not** fully accepted (the "two scheduled runs finished untouched" item has not been demonstrated). Phase 6 reads the existing database results. No scheduler was activated and no scan was started.
+
+- [x] Home page with search, list, filters and totals
+- [x] Report page for every site
+- [x] Report appears in under 5 seconds
+- [x] Unknown address shows a clear message
+- [x] Reads well on a phone
+- [x] The word "safe" appears nowhere
+
+Verified 2026-11-26 against the local database (126 sites: 40 GREEN, 12 YELLOW, 0 RED, 65 GREY, 9 not yet checked):
+- `npm run phase6:accept`: 52 of 53 checks pass. The display of a hand-review override could not be tested with real data, because no site has an override; it is covered by unit tests only.
+- `scripts/phase6-browser-check.js`: 23 of 23 checks pass, in headless Chrome at desktop (1366 px) and phone (390 px) widths.
+
+Screenshots are in `docs/screenshots/phase-06/`. Sites can choose names that contain the word "safe" (for example "SafeRouter Receipt Desk"), but TapeVerdict's own text never uses it.
 
 ## Phase 7. Public links and badge
 
-- [ ] Site list link works
-- [ ] Single report link works
-- [ ] Badge image link works
-- [ ] A separate test page shows a rating from the public link
-- [ ] Badge changes when the rating changes
-- [ ] Request limit in place
+- [x] Site list link works
+- [x] Single report link works
+- [x] Badge image link works
+- [x] A separate test page shows a rating from the public link
+- [x] Badge changes when the rating changes
+- [x] Request limit in place
+
+Verified 2026-11-26 against the local database.
+
+**The public links:**
+- `GET /api/v1/sites`
+- `GET /api/v1/sites/{address}`
+- `GET /api/v1/badge/{address}.svg`
+
+**Pages:**
+- `/badge`: the owner badge page;
+- `/developers`: documentation for app builders;
+- `/api-demo.html`: a static test page that uses only the public report link.
+
+**Test results:**
+- `npm run phase7:accept` passes 39 of 40 checks over real HTTP. The one exception is showing a hand-review override with real data: no site has an override, so the response shape is covered by an isolated fixture test only.
+- `scripts/phase7-browser-check.js` passes 16 of 16 checks. It runs in headless Chrome, and the test page is served from a different origin.
+- The badge change was shown with an isolated fixture, not with live records. See `scripts/public-api.test.js`.
+
+**Request limit:** 120 requests per minute per caller, and 3,000 per minute for the server as a whole. Callers that go over it get HTTP 429 with `Retry-After`. The counts are kept in memory in the single `npm start` process (`server.js`), so they reset on restart and are not shared between instances.
+
+Screenshots are in `docs/screenshots/phase-07/`.
 
 ## Phase 8. Trust features
 
-- [ ] "How we check" page live
-- [ ] Mistake report saved to the database
-- [ ] Override changes the colour and shows the note
-- [ ] Every page switches between English and Chinese
-- [ ] Chinese text reviewed by a native speaker
+> **Not accepted yet.** A qualified native speaker must still review the Chinese text in `docs/translations/zh-review.md`.
+>
+> **Deployed to production on 2026-11-27, English only.** Chinese is held behind a release gate: it is offered only when the server is started with `TAPEVERDICT_ENABLE_ZH=1`, which production does not set. Until then:
+> - no language switch is shown;
+> - `/lang?to=zh` answers in English;
+> - `/lang/status` lists English only.
+>
+> The migration `20261126190000_phase8_override_review` was applied to production on 2026-11-27, after a verified backup and a test restore. It added three nullable `Site` columns and changed no existing data.
+
+- [x] "How we check" page live
+- [x] Mistake report saved to the database (verified on the isolated `tapeverdict_shadow` database only)
+- [x] Override changes the colour and shows the note (verified on the isolated `tapeverdict_shadow` database only)
+- [x] Every page switches between English and Chinese
+- [ ] Chinese text reviewed by a native speaker (outstanding; the Chinese text is a draft)
+
+Verified 2026-11-26. No test record, override or report was written to production.
+
+**Operator commands** (run locally, never from the website):
+- `npm run override -- show|set|clear <site> …`: set or clear a hand review. Nothing changes without `--yes`.
+- `npm run mistakes:list`: list open mistake reports, oldest first.
+- `npm run mistakes -- status <id> <STATUS> --yes`: change a report's status.
+
+**When a hand review is cleared:** only after a complete, reconciled inventory of an active site shows that its files changed. "Changed" means the list of current files, or any file's on-chain fingerprint, differs from what was reviewed. The check runs in `lib/phase8-overrides.js`, called by Phase 5 before rating. None of these clear a review:
+- failed retrieval;
+- a failed or partial inventory;
+- an inactive site;
+- missing fingerprints.
+
+**Test results:**
+- `scripts/phase8.test.js` passes; it is part of `npm test`.
+- `scripts/phase8-integration.js` passes 51 of 51 checks and `scripts/phase8-browser-check.js` passes 29 of 29. Both refuse to run unless connected to the isolated database.
+- The Phase 6 and Phase 7 acceptance and browser checks pass on a copy of production in the isolated database.
+
+Screenshots are in `docs/screenshots/phase-08/`.
 
 ## Phase 9. Review real results
 

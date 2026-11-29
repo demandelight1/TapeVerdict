@@ -80,7 +80,11 @@ try {
       },
     });
   }
-  if (result.status === DISCOVERY_STATUS.FAILED) {
+  if (result.trustFailure) {
+    console.error(`FACTORY TRUST FAILURE (${result.trustFailure.kind}, ${result.trustFailure.code}): ${result.trustFailure.message} (Scan #${scan.id})`);
+    console.error("Discovery stopped before any Site write. Run `npm run factory:review` and `npm run processors:review`.");
+    process.exitCode = 3;
+  } else if (result.status === DISCOVERY_STATUS.FAILED) {
     console.error(`Discovery failed: ${result.fatalError} (Scan #${scan.id})`);
     process.exitCode = 1;
   } else {

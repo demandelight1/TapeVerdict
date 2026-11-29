@@ -1,0 +1,63 @@
+{
+  "schema": "tapeverdict.processor-baseline-history/1",
+  "description": "Structured history of processor baselines. Each superseded baseline file is kept verbatim so its digest can be recomputed (npm run processors:digest computes the active one; lib/phase2-trust.js baselineDigest() any of them). The runtime guard reads only config/processor-baseline.json.",
+  "current": {
+    "file": "config/processor-baseline.json",
+    "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+    "approvedCount": 456,
+    "evidenceBlock": 77005955,
+    "evidenceBlockHash": "0x3c3a854bc6f0f3affb45265be760c616c84ed6ed81ba02f5969af77e748ce7e9",
+    "approvedBy": "TapeVerdict Project Owner",
+    "approvedAt": "2026-11-27T10:47:29.571Z"
+  },
+  "superseded": [
+    {
+      "file": "config/history/processor-baseline-453-0x25a9001f.json",
+      "sha256": "ed40547a90c5cf0de8ec37c0ea1aa78dbab937fe517e6ddd86b0c15f538341bc",
+      "digest": "0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3",
+      "approvedCount": 453,
+      "indexes": "0-452",
+      "pendingIndices": [
+        453,
+        454
+      ],
+      "evidence": {
+        "block": 76967411,
+        "blockHash": "0x6273ad1534494c4feeece087b5835575f55efd32e575f906b9744cb24d21a156",
+        "blockTime": "2026-11-26T23:40:47.000Z",
+        "observedCpuCountAtEvidenceBlock": 455,
+        "factoryNonceAtEvidenceBlock": 914,
+        "operators": [
+          {
+            "operator": "okx",
+            "endpoint": "https://rpc.xlayer.tech"
+          },
+          {
+            "operator": "drpc",
+            "endpoint": "https://xlayer.drpc.org"
+          }
+        ],
+        "census": "Complete read-only census at this block: all 455 cpuAt entries and all 913 factory-created contracts read from both operators separately; every value agreed (11,261 requests, 0 disagreements). Indexes 453 and 454 were created after Scan #34 and are pending human review."
+      },
+      "replacedProposalDigest": "0x5b3ac55b9536410814520ed5645e749fe2320e4f810bd801f5784ddde51c417a",
+      "approvalStatus": "never approved: its factory-trust approval fields were empty, so the runtime guard refused it (trust-approval-missing)",
+      "factoryTrustRecordAtSupersession": {
+        "file": "config/processor-baseline.json",
+        "digest": "0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3",
+        "supersedes": {
+          "digest": "0x5b3ac55b9536410814520ed5645e749fe2320e4f810bd801f5784ddde51c417a",
+          "reason": "The audit proposal (digest 0x5b3ac55b9536410814520ed5645e749fe2320e4f810bd801f5784ddde51c417a, verified by recomputation) held the same 453 processor entries (indexes 0-452, verbatim). The structure was then finalised: evidence gained blockTime, observedCpuCountAtEvidenceBlock (455, replacing cpuCountAtBlock), factoryNonceAtEvidenceBlock and named operator endpoints, and pendingIndices [453, 454] was added. Because the digested fields changed, the digest changed to the value above."
+        },
+        "approval": {
+          "approvedBy": null,
+          "approvedAt": null,
+          "note": null
+        }
+      },
+      "supersededBy": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+      "supersededAt": "2026-11-27T10:47:29.571Z",
+      "supersessionReason": "Extended to 456 approved processors (indexes 453, 454, 455 added) after read-only review and a complete two-operator census at block 77005955 confirmed indexes 0-452 unchanged.",
+      "backup": ".tapeverdict-data/backups/config-before-456-approval-2026-11-27T10-47-29-452Z"
+    }
+  ]
+}

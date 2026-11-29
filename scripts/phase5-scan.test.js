@@ -249,9 +249,16 @@ function scenario(siteFiles, overrides = {}) {
 }
 
 const cleanSite = () => ({ "index.html": CLEAN_HTML, "app.js": CLEAN_JS });
+// Synthetic factory trust check for runs without a trust-verified discovery
+// (the real check is covered in scripts/phase2-trust.test.js).
+const trustCalls = [];
+const trustOk = async ({ sites }) => {
+  trustCalls.push(sites.map((site) => site.address));
+  return { verified: true, mode: "targets", block: "4096", implementation: "0x" + "b4".repeat(20), baselineDigest: "0x" + "d1".repeat(32), processors: sites.map((site) => ({ index: Number(site.address.split(".")[2]), address: "0x" + "50".repeat(20) })), warnings: [] };
+};
 const noDiscovery = async () => ({ status: "COMPLETE", sitesFound: 0, sitesChecked: 0, added: 0, updated: 0, failureCount: 0, warningCount: 0, fatalError: null, errors: null, sites: [] });
 
-async function scan({ db, world, root, lock, options = {}, discover = noDiscovery, rate, readSite, isInterrupted, calls, log }) {
+async function scan({ db, world, root, lock, options = {}, discover = noDiscovery, rate, readSite, isInterrupted, calls, log, verifyTrust = trustOk }) {
   return runScan({
     prisma: db,
     kernel: fakeKernel(world, { calls }),
@@ -261,6 +268,7 @@ async function scan({ db, world, root, lock, options = {}, discover = noDiscover
     now: () => new Date(),
     options: { concurrency: 1, ...options },
     discover,
+    verifyTrust,
     ...(rate ? { rate } : {}),
     ...(readSite ? { readSite } : {}),
     ...(isInterrupted ? { isInterrupted } : {}),
@@ -331,6 +339,7 @@ test("2. a discovery failure continues with known sites and makes the scan PARTI
     const result = await runScan({
       prisma: db, kernel: fakeKernel(world), rpc: failingRpc, projectRoot: root, lock: fakeLockServer().createLock(), options: { concurrency: 1 },
       discover: (input) => runDiscovery(input), // the real extracted Phase 2, with a failing provider
+      verifyTrust: trustOk,
     });
     assert.equal(result.status, "PARTIAL");
     assert.equal(result.discovery.status, "FAILED");
@@ -1035,7 +1044,7 @@ test("expected content outcomes make sites GREY but the scan COMPLETE; nothing i
       "1.2.205.tape": { "index.html": CLEAN_HTML, "app.js": new Uint8Array([0x63, 0xc3, 0x28]) }, // invalid UTF-8
       "1.2.206.tape": { "index.html": CLEAN_HTML, "logo.png": new Uint8Array([137, 80, 78, 71]) }, // binary only
     });
-    const result = await runScan({ prisma: db, kernel: fakeKernel(world), rpc: {}, projectRoot: root, lock: fakeLockServer().createLock(), options: { concurrency: 2 }, discover: noDiscovery, maxTextFileBytes: 1000 });
+    const result = await runScan({ prisma: db, kernel: fakeKernel(world), rpc: {}, projectRoot: root, lock: fakeLockServer().createLock(), options: { concurrency: 2 }, discover: noDiscovery, verifyTrust: trustOk, maxTextFileBytes: 1000 });
     assert.equal(result.status, "COMPLETE", JSON.stringify(result.errors));
     assert.equal(result.counters.siteErrors, 0);
     assert.equal(result.counters.sitesWithRetrievalIssues, 0);
@@ -1118,5 +1127,135 @@ test("ruleset version covers multi-line imports and third-party package versions
     await writeFile(path.join(root, "node_modules", "fake-parser", "package.json"), JSON.stringify({ name: "fake-parser", version: "1.0.1" }));
     assert.notEqual(computeRulesetVersion(root), v1, "a dependency upgrade changes the version");
     assert.deepEqual(rulesetPackageVersions(), { dotenv: JSON.parse(await (await import("node:fs/promises")).readFile(new URL("../node_modules/dotenv/package.json", import.meta.url), "utf8")).version });
+  });
+});
+
+// ---------------------------------------------------------------- factory trust boundary
+
+const trustFailure = { kind: "violation", code: "processor-unapproved", message: "cpuCount() is 455 but only 453 processors are approved", details: { count: 455 } };
+const failedTrustDiscovery = async () => ({ ...(await noDiscovery()), status: "FAILED", fatalError: "Factory trust violation", failureCount: 1, trustFailure, trust: null, errors: { samples: [{ kind: "failure", context: "factory trust (violation)", reason: "processor-unapproved" }] } });
+const verifiedDiscovery = (indexes) => async () => ({ ...(await noDiscovery()), trustFailure: null, trust: { verified: true, block: "4096", implementation: "0x" + "b4".repeat(20), baselineDigest: "0x" + "d1".repeat(32), approvedProcessors: indexes.length, processors: indexes.map((index) => ({ index, address: "0x" + "50".repeat(20) })) } });
+const forbidden = (calls) => ({
+  readSite: async (input) => { calls.push(`read:${input.siteRecord.address}`); throw new Error("Phase 3 must not run"); },
+  rate: async (input) => { calls.push(`rate:${input.siteRecord.address}`); throw new Error("Phase 4 must not run"); },
+});
+
+test("trust: a discovery trust violation fails the scan before Phase 3/4 and leaves Site records untouched", async () => {
+  await withRoot("trust-discovery", async (root) => {
+    const { db, world } = scenario({ "1.2.30.tape": cleanSite(), "1.2.31.tape": cleanSite() });
+    const before = JSON.stringify(db.state.sites);
+    const calls = [];
+    let verifyCalls = 0;
+    const result = await scan({ db, world, root, discover: failedTrustDiscovery, ...forbidden(calls), verifyTrust: async () => { verifyCalls += 1; return { verified: true, processors: [] }; } });
+    assert.equal(result.status, "FAILED");
+    assert.deepEqual(calls, [], "no retrieval and no rating");
+    assert.equal(verifyCalls, 0, "no further trust or site work after the discovery trust failure");
+    assert.equal(JSON.stringify(db.state.sites), before, "no Site record changed");
+    assert.equal(db.state.files.length, 0);
+    assert.equal(result.trustFailure.code, "processor-unapproved");
+    assert.equal(result.trustFailure.source, "discovery");
+    assert.equal(result.trust.status, "FAILED");
+    const row = db.state.scans.at(-1);
+    assert.equal(row.status, "FAILED", "the Scan failure record is kept");
+    assert.ok(row.endedAt instanceof Date);
+    assert.equal(row.details.trust.status, "FAILED");
+    assert.equal(row.details.trust.code, "processor-unapproved");
+    assert.equal(row.details.discovery.trust.verified, false);
+    const stored = JSON.stringify(row.errors);
+    assert.match(stored, /"stage":"TRUST"/);
+    assert.match(stored, /TRUST_FAILURE/);
+    assert.match(stored, /"stage":"DISCOVERY"/, "discovery diagnostics are preserved");
+  });
+});
+
+test("trust: a TrustError thrown by discovery is handled the same way", async () => {
+  await withRoot("trust-throw", async (root) => {
+    const { TrustError } = await import("../lib/phase2-trust.js");
+    const { db, world } = scenario({ "1.2.32.tape": cleanSite() });
+    const before = JSON.stringify(db.state.sites);
+    const calls = [];
+    const result = await scan({ db, world, root, discover: async () => { throw new TrustError("configuration", "baseline-digest-mismatch", "processor-baseline.json does not match its recorded digest"); }, ...forbidden(calls) });
+    assert.equal(result.status, "FAILED");
+    assert.deepEqual(calls, []);
+    assert.equal(result.trustFailure.kind, "configuration");
+    assert.equal(result.trustFailure.code, "baseline-digest-mismatch");
+    assert.equal(JSON.stringify(db.state.sites), before);
+  });
+});
+
+test("trust: scoped scans verify the target processor before Phase 3 and stop on failure", async () => {
+  await withRoot("trust-scoped", async (root) => {
+    const { db, world } = scenario({ "1.2.40.tape": cleanSite(), "1.2.41.tape": cleanSite() });
+    const before = JSON.stringify(db.state.sites);
+    const calls = [];
+    const seen = [];
+    const result = await scan({
+      db, world, root, options: { site: "1.2.41.tape" }, ...forbidden(calls),
+      discover: async () => { throw new Error("a scoped scan must not run discovery"); },
+      verifyTrust: async ({ sites }) => { seen.push(sites.map((site) => site.address)); return { verified: false, mode: "targets", trustFailure: { kind: "violation", code: "processor-beacon", message: "Processor 41 uses unknown beacon", details: {} } }; },
+    });
+    assert.deepEqual(seen, [["1.2.41.tape"]], "the exact target site is verified");
+    assert.equal(result.status, "FAILED");
+    assert.deepEqual(calls, []);
+    assert.equal(JSON.stringify(db.state.sites), before);
+    assert.equal(result.trustFailure.source, "targets");
+    assert.equal(result.trustFailure.code, "processor-beacon");
+    assert.equal(db.state.scans.at(-1).details.trust.status, "FAILED");
+    assert.equal(db.state.scans.at(-1).status, "FAILED");
+  });
+});
+
+test("trust: a scoped scan proceeds only after its target verifies", async () => {
+  await withRoot("trust-scoped-ok", async (root) => {
+    const { db, world } = scenario({ "1.2.42.tape": cleanSite() });
+    const order = [];
+    const result = await scan({
+      db, world, root, options: { site: "1.2.42.tape" },
+      verifyTrust: async (input) => { order.push("trust"); return trustOk(input); },
+      readSite: async (input) => { order.push("read"); const { processSiteFiles } = await import("../lib/phase3-reader.js"); return processSiteFiles(input); },
+    });
+    assert.equal(result.status, "COMPLETE");
+    assert.deepEqual(order, ["trust", "read"]);
+    assert.equal(result.trust.status, "VERIFIED");
+    assert.equal(result.trust.source, "targets");
+    assert.equal(result.trustFailure, null);
+  });
+});
+
+test("trust: a verified full discovery is reused; a site outside the verified list stops the scan", async () => {
+  await withRoot("trust-full", async (root) => {
+    const inside = scenario({ "1.2.50.tape": cleanSite(), "2.2.51.tape": cleanSite() });
+    let verifyCalls = 0;
+    const ok = await scan({ db: inside.db, world: inside.world, root, discover: verifiedDiscovery([50, 51]), verifyTrust: async () => { verifyCalls += 1; return { verified: false }; } });
+    assert.equal(ok.status, "COMPLETE");
+    assert.equal(verifyCalls, 0, "the discovery's verified processor list is used without another RPC check");
+    assert.equal(ok.trust.source, "discovery");
+    assert.equal(inside.db.state.scans.at(-1).details.discovery.trust.verified, true);
+    assert.equal(inside.db.state.scans.at(-1).details.discovery.trust.processors, undefined, "the verified list is not stored in the Scan row");
+
+    const outside = scenario({ "1.2.50.tape": cleanSite(), "1.2.453.tape": cleanSite() });
+    const before = JSON.stringify(outside.db.state.sites);
+    const calls = [];
+    const stopped = await scan({ db: outside.db, world: outside.world, root, discover: verifiedDiscovery([50]), ...forbidden(calls) });
+    assert.equal(stopped.status, "FAILED");
+    assert.deepEqual(calls, [], "no site is processed, including the approved one");
+    assert.equal(JSON.stringify(outside.db.state.sites), before);
+    assert.equal(stopped.trustFailure.code, "target-not-approved");
+  });
+});
+
+test("trust: an ordinary discovery failure keeps its behaviour and verifies targets before Phase 3", async () => {
+  await withRoot("trust-ordinary", async (root) => {
+    const { db, world } = scenario({ "1.2.60.tape": cleanSite() });
+    const seen = [];
+    const result = await scan({
+      db, world, root,
+      discover: async () => ({ ...(await noDiscovery()), status: "FAILED", fatalError: "Expected X Layer chain ID 196, received 1", failureCount: 1, trustFailure: null, trust: null }),
+      verifyTrust: async (input) => { seen.push(input.sites.map((site) => site.address)); return trustOk(input); },
+    });
+    assert.equal(result.status, "PARTIAL", "unchanged: known sites are still processed");
+    assert.equal(result.counters.sitesRated, 1);
+    assert.deepEqual(seen, [["1.2.60.tape"]]);
+    assert.equal(result.trustFailure, null);
   });
 });

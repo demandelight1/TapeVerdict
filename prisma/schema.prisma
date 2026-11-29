@@ -36,6 +36,12 @@ model Site {
   // overrideColour when a hand review set one, otherwise autoColour.
   overrideColour  SiteColour?
   autoColour      SiteColour?
+  // Phase 8 hand review: what was reviewed, by whom and when. The digest
+  // covers each current file path and its on-chain fingerprint; a later
+  // complete inventory with a different digest proves the content changed.
+  overrideContentDigest String?
+  overrideReviewer      String?
+  overrideSetAt         DateTime?
   // Outcome of the latest Phase 3 inventory for this site (COMPLETE, PARTIAL,
   // FAILED). Null means no inventory outcome has been recorded.
   inventoryStatus String?

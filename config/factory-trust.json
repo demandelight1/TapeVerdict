@@ -1,0 +1,141 @@
+{
+  "schema": "tapeverdict.factory-trust/1",
+  "chainId": 196,
+  "description": "Reviewed identity policy for the X Layer processor factory used by Phase 2 discovery. Any difference from these values stops discovery until a person reviews it. Listing an implementation here records an operational identity that was reviewed; it is not proof that the code is safe.",
+  "evidence": {
+    "block": 76967411,
+    "blockHash": "0x6273ad1534494c4feeece087b5835575f55efd32e575f906b9744cb24d21a156",
+    "operators": [
+      {
+        "operator": "okx",
+        "endpoint": "https://rpc.xlayer.tech"
+      },
+      {
+        "operator": "drpc",
+        "endpoint": "https://xlayer.drpc.org"
+      }
+    ]
+  },
+  "factory": {
+    "proxy": "0x1f09daefa827f02cbb40967cc91b259763760761",
+    "proxyCodeKeccak256": "0x5cddc08137fc81eb8ba1d37902e77553152c2f639b6bf6f601ecb094e2cae5c8",
+    "eip1967": {
+      "implementationSlot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+      "adminSlot": "0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103",
+      "beaconSlot": "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50",
+      "expectedAdmin": "0x0000000000000000000000000000000000000000",
+      "expectedBeacon": "0x0000000000000000000000000000000000000000"
+    },
+    "approvedImplementations": [
+      {
+        "address": "0x336e9f0f4c3fee7c8c803377e4dea00293f4ae2a",
+        "codeKeccak256": "0x8310648246b9825d2861cd4a5a980eed1d3b7165b2aed247b1c55abe049b7f60",
+        "installedAtBlock": 75368048,
+        "installTx": "0xdc1e1dd122e0fe295958067f0c924c01a5999715e8f5be0659f20ba56acc6368",
+        "sourceVerified": false,
+        "limitation": "No verified source code exists for this implementation (Sourcify: not verified; OKLink could not be read). It was installed by the owner Safe (3 of 5 signatures) and keeps the cpuCount/cpuAt/isCPU interface used by discovery, but its behaviour is inferred from bytecode and observed state only. Approval records a reviewed identity, not code safety.",
+        "approval": {
+          "approvedBy": "TapeVerdict Project Owner",
+          "approvedAt": "2026-11-27T10:47:29.571Z",
+          "note": "Approved as an operational identity for X Layer discovery. Runtime address and bytecode hash verified against the complete 456-processor census at block 77,005,955 through independent OKX and dRPC agreement. Source code remains unverified. This approval does not certify the implementation as safe."
+        }
+      }
+    ],
+    "expectedIsSealed": false
+  },
+  "owner": {
+    "address": "0xb3d85b42a045c1a88d800cad0f55d2566a4d3138",
+    "codeKeccak256": "0xd7d408ebcd99b2b70be43e20253d6d92a8ea8fab29bd3be7f55b10032331fb4c",
+    "safe": {
+      "singletonSlot": "0x0000000000000000000000000000000000000000000000000000000000000000",
+      "singleton": "0x29fcb43b46531bca003ddc8fcb67ffe91900c762",
+      "singletonCodeKeccak256": "0xb1f926978a0f44a2c0ec8fe822418ae969bd8c3f18d61e5103100339894f81ff",
+      "version": "1.4.1",
+      "threshold": 3,
+      "owners": [
+        "0x571d447f4f24688ec35ccf07f1d6993655f6af15",
+        "0x1183a1a0f98dd2ef8f66895c6811bbf43032843e",
+        "0x10234c956afb92e72981395bd2d7bfb93be83efa",
+        "0x9e511687c9cb754c9879e94409c8c68e33968789",
+        "0x847fd73f075130b5913b72d846fdb8b947091bc5"
+      ],
+      "modules": [],
+      "guardSlot": "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8",
+      "guard": "0x0000000000000000000000000000000000000000",
+      "fallbackHandlerSlot": "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5",
+      "fallbackHandler": "0xfd0732dc9e303f09fcef3a7388ad10a83459ec99"
+    }
+  },
+  "processors": {
+    "beacon": {
+      "address": "0xf70d1ed4f62cf3780157b0b421b7e2f45bd0991c",
+      "codeKeccak256": "0xc7cc9854e1465f48d6d8d6d220c04efa6509939832930be4b04ee7fe86575362",
+      "owner": "0x0000000000000000000000000000000000000000",
+      "implementation": "0x977f217887e085d298cb3819cdad5a0ee35f29b2",
+      "implementationCodeKeccak256": "0x7a15c353205e5245f40f5f5524542a982a4bb3b9a28476e4f10845163f941b30"
+    },
+    "proxy": {
+      "implementationSlotValue": "0x0000000000000000000000000000000000000000",
+      "adminSlotValue": "0x0000000000000000000000000000000000000000",
+      "allowedCode": [
+        {
+          "codeKeccak256": "0x57aa306fd0be97087da3534e03398f5ff4efd533b5be4e45a405ce86fa6717d5",
+          "executableKeccak256": "0xf5c0b3bfe077f68ecc401f4a93a1ad3dcb509597dd58981e2a0c662f0f29dc6c"
+        },
+        {
+          "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545",
+          "executableKeccak256": "0xf5c0b3bfe077f68ecc401f4a93a1ad3dcb509597dd58981e2a0c662f0f29dc6c"
+        }
+      ]
+    },
+    "isCPU": true
+  },
+  "companions": {
+    "role": "Classification only. Each processor is created with one companion contract. Companions are never enumerated by cpuAt; a companion returned by cpuAt is a hard stop.",
+    "beacons": [
+      {
+        "address": "0x1059ad62cabb6a6925bb65aa617300556c60a51b",
+        "codeKeccak256": "0xc7cc9854e1465f48d6d8d6d220c04efa6509939832930be4b04ee7fe86575362",
+        "owner": "0x0000000000000000000000000000000000000000",
+        "implementation": "0x265bf10fab9ddec0ee0a649c6b9db845f1b9a06b",
+        "implementationCodeKeccak256": "0x7fa762458d81355706c09e46f4286f61d99fee10a832f21c9fa3317b658e17e9",
+        "proxyCode": [
+          {
+            "codeKeccak256": "0x393e8ae4a91482c3c172adb22b95a659007edd781d2125ed01bd0f0d701ed436",
+            "executableKeccak256": "0xcaca03f79ab86fe959e13ed3c0f24b482ba2962bd4c7fac5214b4184be0b3ca3"
+          },
+          {
+            "codeKeccak256": "0xbd8d1d3ea1dcf084b7f25f47a0bb2c71a1405d66b0088610f3a5fe5c7034d983",
+            "executableKeccak256": "0xcaca03f79ab86fe959e13ed3c0f24b482ba2962bd4c7fac5214b4184be0b3ca3"
+          }
+        ]
+      },
+      {
+        "address": "0x41cb2bfd1ccca8f505eedad0181eef44f1b9ce65",
+        "codeKeccak256": "0x964014cd563c5bc62e1f8a3b2995969d6385f25da1e4efa353a01a62e0b75cca",
+        "owner": "0x0000000000000000000000000000000000000000",
+        "implementation": "0x44ebf3345bcf9ab329e7a28e53fd8ecfad1a5efe",
+        "implementationCodeKeccak256": "0xbf0472dc17124b11b808a04ba79eedd707dd16c85c6a1815bb3c284c605c069d",
+        "proxyCode": [
+          {
+            "codeKeccak256": "0x9c2ba25a7e76c3d13205b66cf01d961b0d298362471ed6255513da9c207416af",
+            "executableKeccak256": "0x7d4eaae186fbc821aa02d5a5a2ce139a2bfcc50358bd8795bd0b27a4258a74d9"
+          }
+        ]
+      }
+    ]
+  },
+  "processorBaseline": {
+    "file": "config/processor-baseline.json",
+    "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+    "supersedes": {
+      "digest": "0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3",
+      "reason": "Supersedes the 453-entry baseline (digest 0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3; evidence block 76967411, hash 0x6273ad1534494c4feeece087b5835575f55efd32e575f906b9744cb24d21a156, observedCpuCountAtEvidenceBlock 455, factory nonce 914, pendingIndices [453, 454]; that baseline itself replaced audit proposal 0x5b3ac55b9536410814520ed5645e749fe2320e4f810bd801f5784ddde51c417a). Extends the approved list to 456: indexes 453, 454 and 455 added after read-only review; indexes 0-452 verified unchanged by this census."
+    },
+    "approval": {
+      "approvedBy": "TapeVerdict Project Owner",
+      "approvedAt": "2026-11-27T10:47:29.571Z",
+      "note": "Approved ordered baseline of 456 processor identities, indexes 0–455, verified at block 77,005,955 through independent OKX and dRPC agreement. New processors and changes to existing entries require explicit human review before inclusion."
+    }
+  }
+}
