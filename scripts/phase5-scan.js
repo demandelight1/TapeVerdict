@@ -3,7 +3,7 @@ import "dotenv/config";
 import { createKernel } from "../TapeKit/kernel/src/index.js";
 import { xlayerSettings } from "../config/settings.js";
 import { prisma } from "../lib/prisma.js";
-import { createDiscoveryRpc } from "../lib/phase2-run.js";
+import { createDiscoveryRpc, createTrustRpc } from "../lib/phase2-run.js";
 import { errorMessage } from "../lib/phase5-errors.js";
 import { createScanLockFromEnv } from "../lib/phase5-lock.js";
 import { DEFAULT_SITE_CONCURRENCY, MAX_SITE_CONCURRENCY, runScan, SCAN_STATUS } from "../lib/phase5-scan.js";
@@ -69,6 +69,7 @@ try {
     prisma,
     kernel: createKernel({ rpcUrls: { [xlayerSettings.chainId]: xlayerSettings.rpcUrls } }),
     rpc: createDiscoveryRpc(),
+    trustRpc: createTrustRpc(),
     projectRoot: process.cwd(),
     lock,
     log: (message) => console.log(message),

@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 import { prisma } from "../lib/prisma.js";
-import { createDiscoveryRpc, DISCOVERY_STATUS, runDiscovery } from "../lib/phase2-run.js";
+import { createDiscoveryRpc, createTrustRpc, DISCOVERY_STATUS, runDiscovery } from "../lib/phase2-run.js";
 import { createScanLockFromEnv, LOCK_HELD_ELSEWHERE } from "../lib/phase5-lock.js";
 import { errorMessage } from "../lib/phase5-errors.js";
 
@@ -63,6 +63,7 @@ try {
   const result = await runDiscovery({
     prisma,
     rpc: createDiscoveryRpc(),
+    trustRpc: createTrustRpc(),
     log: (message) => console.log(message),
     assertCanWrite: () => lock.assertHeld(),
   });

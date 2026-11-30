@@ -5,9 +5,11 @@ import path from "node:path";
 import test from "node:test";
 import { createRpc } from "../TapeKit/kernel/src/index.js";
 import { IMPL_SLOT, rpcOptionsFor, XLAYER_MAINNET } from "../TapeKit/kernel/src/config.js";
-import { runDiscovery, verifyScanTrust } from "../lib/phase2-run.js";
-import { createAddress, pushedSelectors, writeReviewFile } from "../lib/phase2-review.js";
+import { assertTrustRpc, createTrustRpc, runDiscovery, verifyScanTrust } from "../lib/phase2-run.js";
+import { createAddress, pushedSelectors, REVIEW_NODES, writeReviewFile } from "../lib/phase2-review.js";
 import {
+  APPROVED_TRUST_SOURCES,
+  assertApprovedTrustSources,
   baselineDigest,
   buildTrustPolicy,
   canonicalJson,
@@ -440,7 +442,7 @@ const DRPC = URLS.find((url) => url.includes("drpc"));
 const HEAD = 0x1000n;
 
 /** A minimal fake X Layer served to TapeKit's real createRpc (two-operator quorum). */
-function fakeXLayer({ processors = REAL, extra = [], hook } = {}) {
+function fakeXLayer({ processors = REAL, extra = [], hook, httpHook } = {}) {
   const chain = makeTrustChain({ processors, extra });
   const state = { requests: [], clock: Date.now(), sleeps: [] };
   const word = (value) => `0x${BigInt(value).toString(16).padStart(64, "0")}`;
@@ -450,6 +452,12 @@ function fakeXLayer({ processors = REAL, extra = [], hook } = {}) {
     const trusted = chain.respond(request);
     if (trusted) return trusted;
     switch (request.method) {
+      // Block headers (Phase 9 Option B: the trust sources' block-hash agreement).
+      case "eth_getBlockByNumber": {
+        const tag = String(request.params[0]);
+        if (!/^0x[0-9a-f]+$/i.test(tag)) return { error: { code: -32602, message: "named block tags are not served" } };
+        return { result: { number: tag, hash: `0x${"ab".repeat(16)}${BigInt(tag).toString(16).padStart(32, "0")}` } };
+      }
       case "eth_chainId": return { result: "0xc4" };
       case "eth_blockNumber": return { result: `0x${HEAD.toString(16)}` };
       case "eth_getCode": return { result: "0x6080" };
@@ -464,12 +472,17 @@ function fakeXLayer({ processors = REAL, extra = [], hook } = {}) {
     const body = JSON.parse(init.body);
     const list = Array.isArray(body) ? body : [body];
     list.forEach((request) => state.requests.push({ url, method: request.method, params: request.params }));
+    const httpStatus = httpHook?.(url, list, state);
+    if (httpStatus) return { ok: false, status: httpStatus, json: async () => ({}) };
     const responses = list.map((request) => ({ jsonrpc: "2.0", id: request.id, ...respond(url, request) }));
     return { ok: true, status: 200, json: async () => (Array.isArray(body) ? responses : responses[0]) };
   };
   state.sleep = async (ms) => { state.sleeps.push(ms); state.clock += ms; };
   state.now = () => state.clock;
   state.rpc = createRpc({ ...rpcOptionsFor(XLAYER_MAINNET, URLS), fetchImpl: state.fetch, timeoutMs: 2_000, retries: 0, backoffMs: 1, hedgeMs: 1, headGraceMs: 1, cooldownMs: 50, shuffle: false });
+  // Phase 9 Option B: trust decisions read only the two approved sources.
+  state.trustRpc = createTrustRpc({ fetchImpl: state.fetch, timeoutMs: 2_000, retries: 0, backoffMs: 1, hedgeMs: 1, headGraceMs: 1, cooldownMs: 50 });
+  state.trustPair = { rpc: state.rpc, trustRpc: state.trustRpc };
   return { chain, state };
 }
 function recordingPrisma() {
@@ -478,7 +491,7 @@ function recordingPrisma() {
   return { writes, site: { upsert: forbid("site.upsert"), create: forbid("site.create"), update: forbid("site.update"), updateMany: forbid("site.updateMany"), findUnique: async () => null, findMany: async () => [] } };
 }
 const trustDocs = (extra = {}) => syntheticTrust({ processors: REAL, pendingIndices: [453, 454], ...extra });
-const discover = (fake, prisma, trust) => runDiscovery({ prisma, rpc: fake.state.rpc, sleep: fake.state.sleep, now: fake.state.now, connectivity: null, trust });
+const discover = (fake, prisma, trust) => runDiscovery({ prisma, rpc: fake.state.rpc, trustRpc: fake.state.trustRpc, sleep: fake.state.sleep, now: fake.state.now, connectivity: null, trust });
 
 test("discovery: a trust violation is distinguishable, stops before the registry search and writes nothing", async () => {
   const fake = fakeXLayer({ extra: [P453, P454] });
@@ -566,28 +579,28 @@ test("discovery: transient rate limits on trust reads recover and verification p
 
 test("scoped scans: verifyScanTrust checks the factory and the exact target processor", async () => {
   const site = (address) => ({ address });
-  const ok = await verifyScanTrust({ rpc: fakeXLayer().state.rpc, sites: [site("1.2.344.tape"), site("2.2.10.tape")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
+  const ok = await verifyScanTrust({ ...fakeXLayer().state.trustPair, sites: [site("1.2.344.tape"), site("2.2.10.tape")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
   assert.equal(ok.verified, true, JSON.stringify(ok.trustFailure));
   assert.deepEqual(ok.processors, [{ index: 10, address: REAL[10] }, { index: 344, address: REAL[344] }]);
 
-  const pending = await verifyScanTrust({ rpc: fakeXLayer({ extra: [P453] }).state.rpc, sites: [site("1.2.453.tape")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
+  const pending = await verifyScanTrust({ ...fakeXLayer({ extra: [P453] }).state.trustPair, sites: [site("1.2.453.tape")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
   assert.equal(pending.verified, false);
   assert.equal(pending.trustFailure.code, "target-not-approved");
 
   const swapped = fakeXLayer();
   swapped.chain.state.processorBeacon.set(REAL[344], SYN.unknownBeacon);
-  const wrongBeacon = await verifyScanTrust({ rpc: swapped.state.rpc, sites: [site("1.2.344.tape")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
+  const wrongBeacon = await verifyScanTrust({ ...swapped.state.trustPair, sites: [site("1.2.344.tape")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
   assert.equal(wrongBeacon.trustFailure.code, "processor-beacon");
 
   const factoryChanged = fakeXLayer();
   factoryChanged.chain.state.implementation = SYN.otherImplementation;
-  const changed = await verifyScanTrust({ rpc: factoryChanged.state.rpc, sites: [site("1.2.344.tape")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
+  const changed = await verifyScanTrust({ ...factoryChanged.state.trustPair, sites: [site("1.2.344.tape")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
   assert.equal(changed.trustFailure.code, "implementation-not-approved");
 
-  const unparseable = await verifyScanTrust({ rpc: fakeXLayer().state.rpc, sites: [site("weird")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
+  const unparseable = await verifyScanTrust({ ...fakeXLayer().state.trustPair, sites: [site("weird")], trust: trustDocs(), connectivity: null, sleep: async () => {} });
   assert.equal(unparseable.trustFailure.code, "target-unparseable");
 
-  const committedFiles = await verifyScanTrust({ rpc: fakeXLayer().state.rpc, sites: [site("1.2.344.tape")], connectivity: null, sleep: async () => {} });
+  const committedFiles = await verifyScanTrust({ ...fakeXLayer().state.trustPair, sites: [site("1.2.344.tape")], connectivity: null, sleep: async () => {} });
   assert.equal(committedFiles.trustFailure.code, "factory-proxy-code", "never throws; the approved committed files are enforced");
 });
 
@@ -608,4 +621,175 @@ test("review files can only be written under .tapeverdict-data/reviews", () => {
     const source = readFileSync(new URL(file, ROOT), "utf8");
     assert.ok(!/writeFileSync\([^)]*config/.test(source), `${file} never writes config/`);
   }
+});
+
+// ---------------------------------------------------------------- Option B: approved trust sources only
+// Owner decision: a trust decision needs BOTH https://rpc.xlayer.tech (OKX)
+// and https://xlayer.drpc.org (dRPC) to answer independently and identically.
+// Synthetic chain only; every request goes through the injected fetch.
+const OKX_APPROVED = "https://rpc.xlayer.tech";
+const OKX_SECOND = "https://xlayerrpc.okx.com";
+const DRPC_APPROVED = "https://xlayer.drpc.org";
+const THIRDWEB = "https://196.rpc.thirdweb.com";
+const APPROVED_PAIRS = [["okx", OKX_APPROVED], ["drpc", DRPC_APPROVED]];
+const scanTrustOf = (fake, extra = {}) => verifyScanTrust({
+  ...fake.state.trustPair, sites: [{ address: "1.2.344.tape" }], trust: trustDocs(), connectivity: null, sleep: fake.state.sleep, now: fake.state.now, ...extra,
+});
+const urlsUsed = (fake) => new Set(fake.state.requests.map((request) => request.url));
+const sourcesOf = (result) => (result.sources ?? result.trustFailure?.sources ?? []).map((source) => [source.operator, source.endpoint]);
+const fastTransport = (fake) => ({ fetchImpl: fake.state.fetch, timeoutMs: 2_000, retries: 0, backoffMs: 1, hedgeMs: 1, headGraceMs: 1, cooldownMs: 50 });
+// A hand-built client over arbitrary endpoints (to prove it is refused).
+const clientOver = (fake, urls, extra = {}) => createRpc({ urls, operators: Object.fromEntries(urls.map((url) => [url, url])), quorum: urls.length, ...fastTransport(fake), shuffle: false, ...extra });
+
+test("Option B 1 and 10: both approved sources answer and agree -> PASS, recording exactly those two sources", async () => {
+  assert.deepEqual(APPROVED_TRUST_SOURCES.map((source) => [source.operator, source.endpoint]), APPROVED_PAIRS);
+  assert.deepEqual(Object.entries(REVIEW_NODES), APPROVED_PAIRS, "enforcement uses exactly what approval used");
+  const fake = fakeXLayer();
+  const result = await scanTrustOf(fake);
+  assert.equal(result.verified, true, JSON.stringify(result.trustFailure));
+  assert.deepEqual(sourcesOf(result), APPROVED_PAIRS, "exactly the two approved sources are recorded");
+  assert.ok(result.sources.every((source) => source.responses > 0 && source.failures === 0 && source.rateLimited === 0 && source.lastError === null));
+  assert.match(result.blockHash, /^0x[0-9a-f]{64}$/);
+  assert.deepEqual([...urlsUsed(fake)].sort(), [OKX_APPROVED, DRPC_APPROVED].sort(), "no other endpoint was contacted");
+  // Every trust read was asked of both sources (independent answers, not one source's word).
+  for (const method of ["eth_chainId", "eth_getBlockByNumber", "eth_call", "eth_getCode", "eth_getStorageAt"]) {
+    const at = (url) => fake.state.requests.filter((request) => request.url === url && request.method === method).length;
+    assert.ok(at(OKX_APPROVED) > 0 && at(OKX_APPROVED) === at(DRPC_APPROVED), `${method}: ${at(OKX_APPROVED)} vs ${at(DRPC_APPROVED)}`);
+  }
+});
+
+test("Option B 2: dRPC failing or rate-limited -> FAIL CLOSED, recorded", async () => {
+  for (const status of [500, 429]) {
+    const fake = fakeXLayer({ httpHook: (url) => (url === DRPC_APPROVED ? status : null) });
+    const result = await scanTrustOf(fake);
+    assert.equal(result.verified, false, `HTTP ${status}`);
+    assert.equal(result.trustFailure.kind, "unverified");
+    const drpc = result.trustFailure.sources.find((source) => source.endpoint === DRPC_APPROVED);
+    assert.equal(drpc.responses, 0);
+    assert.ok(drpc.failures > 0 && /HTTP/.test(drpc.lastError), JSON.stringify(drpc));
+    if (status === 429) assert.ok(drpc.rateLimited > 0, "rate limits are recorded");
+    assert.ok(!urlsUsed(fake).has(OKX_SECOND) && !urlsUsed(fake).has(THIRDWEB), "no fallback endpoint");
+  }
+});
+
+test("Option B 3: OKX failing -> FAIL CLOSED", async () => {
+  const fake = fakeXLayer({ httpHook: (url) => (url === OKX_APPROVED ? 503 : null) });
+  const result = await scanTrustOf(fake);
+  assert.equal(result.verified, false);
+  assert.equal(result.trustFailure.kind, "unverified");
+  assert.ok(result.trustFailure.sources.find((source) => source.endpoint === OKX_APPROVED).failures > 0);
+});
+
+test("Option B 4: the approved sources disagree -> FAIL CLOSED (processor read and block hash)", async () => {
+  const processorFake = fakeXLayer({
+    hook: (url, request) => (url === DRPC_APPROVED && request.method === "eth_call" && request.params[0].data.toLowerCase() === `${TRUST_SELECTORS.cpuAt}${(344).toString(16).padStart(64, "0")}`
+      ? { result: `0x${"ee".repeat(20).padStart(64, "0")}` } : null),
+  });
+  const processor = await scanTrustOf(processorFake);
+  assert.equal(processor.verified, false);
+  assert.equal(processor.trustFailure.code, "trust-read-unverified");
+  const hashFake = fakeXLayer({ hook: (url, request) => (url === DRPC_APPROVED && request.method === "eth_getBlockByNumber" ? { result: { number: request.params[0], hash: `0x${"cd".repeat(32)}` } } : null) });
+  const hash = await scanTrustOf(hashFake);
+  assert.equal(hash.verified, false);
+  assert.equal(hash.trustFailure.code, "trust-read-unverified", JSON.stringify(hash.trustFailure));
+  assert.match(hash.trustFailure.message, /block .* header/);
+});
+
+test("Option B 5, 6 and 7: no configured endpoint can substitute for either approved source", async () => {
+  const substitutes = [
+    [[OKX_APPROVED, OKX_SECOND], "second OKX domain in place of dRPC"],
+    [[OKX_APPROVED, THIRDWEB], "thirdweb in place of dRPC"],
+    [[OKX_APPROVED, "https://xlayerrpc.drpc.org"], "an unapproved dRPC hostname"],
+    [[THIRDWEB, DRPC_APPROVED], "thirdweb in place of rpc.xlayer.tech"],
+    [[OKX_SECOND, DRPC_APPROVED], "xlayerrpc.okx.com in place of rpc.xlayer.tech"],
+    [[OKX_APPROVED, OKX_SECOND, DRPC_APPROVED, THIRDWEB], "the four-endpoint pool"],
+  ];
+  for (const [urls, label] of substitutes) {
+    const fake = fakeXLayer();
+    const result = await scanTrustOf(fake, { trustRpc: clientOver(fake, urls) });
+    assert.equal(result.verified, false, label);
+    assert.equal(result.trustFailure.code, "trust-sources-invalid", label);
+    assert.equal(fake.state.requests.length, 0, `${label}: refused before any read`);
+  }
+  // The real four-endpoint discovery client is refused as a trust client too.
+  const pooled = fakeXLayer();
+  assert.equal((await scanTrustOf(pooled, { trustRpc: pooled.state.rpc })).trustFailure.code, "trust-sources-invalid");
+  // At run time, with an approved source down, the healthy alternatives are never asked.
+  for (const [down, label] of [[DRPC_APPROVED, "dRPC down"], [OKX_APPROVED, "rpc.xlayer.tech down"]]) {
+    const fake = fakeXLayer({ httpHook: (url) => (url === down ? 502 : null) });
+    const result = await scanTrustOf(fake);
+    assert.equal(result.verified, false, label);
+    assert.ok(!urlsUsed(fake).has(OKX_SECOND), `${label}: xlayerrpc.okx.com was not used`);
+    assert.ok(!urlsUsed(fake).has(THIRDWEB), `${label}: thirdweb was not used`);
+  }
+  // An injected general rpc never stands in for the trust client.
+  const injected = fakeXLayer();
+  const noTrustClient = await verifyScanTrust({ rpc: injected.state.rpc, sites: [{ address: "1.2.344.tape" }], trust: trustDocs(), connectivity: null, sleep: injected.state.sleep });
+  assert.equal(noTrustClient.trustFailure.code, "trust-sources-invalid");
+  const prisma = recordingPrisma();
+  const discovery = await runDiscovery({ prisma, rpc: injected.state.rpc, sleep: injected.state.sleep, now: injected.state.now, connectivity: null, trust: trustDocs() });
+  assert.equal(discovery.trustFailure?.code, "trust-sources-invalid", JSON.stringify(discovery.trustFailure));
+  assert.deepEqual(prisma.writes, []);
+});
+
+test("Option B 8: neither source alone can approve a trust decision", async () => {
+  const fake = fakeXLayer();
+  for (const [client, label] of [
+    [clientOver(fake, [OKX_APPROVED, DRPC_APPROVED], { quorum: 1 }), "quorum of one"],
+    [clientOver(fake, [OKX_APPROVED, DRPC_APPROVED], { operators: { [OKX_APPROVED]: "same", [DRPC_APPROVED]: "same" } }), "both under one label"],
+    [clientOver(fake, [OKX_APPROVED]), "OKX alone"],
+    [clientOver(fake, [DRPC_APPROVED]), "dRPC alone"],
+  ]) {
+    assert.throws(() => assertTrustRpc(client), (error) => error.code === "trust-sources-invalid", label);
+  }
+  assert.doesNotThrow(() => assertTrustRpc(createTrustRpc(fastTransport(fake))));
+  // Overrides cannot widen the client: endpoints, labels and quorum are fixed.
+  const widened = createTrustRpc({ ...fastTransport(fake), urls: [THIRDWEB], quorum: 1, operators: {} });
+  assert.deepEqual([...widened.urls].sort(), [OKX_APPROVED, DRPC_APPROVED].sort());
+  assert.equal(widened.quorum, 2);
+  // One source silent on a single trust read: that read is never accepted from the other alone.
+  const silent = fakeXLayer({ hook: (url, request) => (url === OKX_APPROVED && request.method === "eth_call" && request.params[0].data === TRUST_SELECTORS.owner ? { error: { code: -32603, message: "internal error" } } : null) });
+  const result = await scanTrustOf(silent);
+  assert.equal(result.verified, false);
+  assert.equal(result.trustFailure.code, "trust-read-unverified");
+});
+
+test("Option B 9: chain, baseline or approval-evidence mismatch -> FAIL CLOSED", async () => {
+  const chain = await scanTrustOf(fakeXLayer({ hook: (url, request) => (request.method === "eth_chainId" ? { result: "0x1" } : null) }));
+  assert.equal(chain.trustFailure.code, "chain-mismatch");
+  assert.equal(chain.trustFailure.kind, "violation");
+  const tableFake = fakeXLayer();
+  tableFake.chain.state.table[344] = `0x${"ee".repeat(20)}`;
+  assert.equal((await scanTrustOf(tableFake)).trustFailure.code, "processor-mismatch");
+  for (const mutate of [
+    ({ factoryTrust }) => { factoryTrust.evidence.operators = [{ operator: "okx", endpoint: OKX_APPROVED }, { operator: "drpc", endpoint: THIRDWEB }]; },
+    ({ processorBaseline }) => { processorBaseline.evidence.operators = [{ operator: "okx", endpoint: OKX_SECOND }, { operator: "drpc", endpoint: DRPC_APPROVED }]; },
+    ({ processorBaseline }) => { processorBaseline.evidence.operators = [...processorBaseline.evidence.operators, { operator: "thirdweb", endpoint: THIRDWEB }]; },
+  ]) {
+    const fake = fakeXLayer();
+    const result = await scanTrustOf(fake, { trust: trustDocs({ mutate }) });
+    assert.equal(result.trustFailure.code, "trust-sources-unapproved", JSON.stringify(result.trustFailure));
+    assert.equal(result.trustFailure.kind, "configuration");
+  }
+  // The committed approval evidence names exactly the approved sources.
+  assert.deepEqual(assertApprovedTrustSources(loadTrustPolicy()), APPROVED_TRUST_SOURCES);
+});
+
+test("Option B 11: recovery passes and rate-limit handling still work on trust reads", async () => {
+  // The factory/processor trust reads (runRequests) keep their recovery
+  // passes. The initial chain-ID and pin reads have none, as before: a
+  // failure there stops the check at once (fail closed).
+  let start = null;
+  const fake = fakeXLayer({
+    httpHook: (url, list, state) => {
+      start ??= state.clock;
+      return url === DRPC_APPROVED && list.some((request) => request.method === "eth_call") && state.clock < start + 20_000 ? 429 : null;
+    },
+  });
+  const result = await scanTrustOf(fake);
+  assert.equal(result.verified, true, JSON.stringify(result.trustFailure));
+  assert.ok(fake.state.sleeps.includes(30_000), "the existing 30 s recovery pass resolved the reads");
+  const drpc = result.sources.find((source) => source.endpoint === DRPC_APPROVED);
+  assert.ok(drpc.rateLimited > 0 && drpc.responses > 0, JSON.stringify(drpc));
+  assert.ok(!urlsUsed(fake).has(OKX_SECOND) && !urlsUsed(fake).has(THIRDWEB));
 });

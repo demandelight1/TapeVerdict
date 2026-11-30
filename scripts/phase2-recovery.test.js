@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { xlayerSettings } from "../config/settings.js";
 import { createRpc, keccakHex } from "../TapeKit/kernel/src/index.js";
 import { IMPL_SLOT, rpcOptionsFor, XLAYER_MAINNET } from "../TapeKit/kernel/src/config.js";
 import { SEL } from "../TapeKit/kernel/src/selectors.js";
 import { encodeAddressUintCall, encodeUintCall } from "../lib/phase2-discovery.js";
-import { runDiscovery } from "../lib/phase2-run.js";
+import { createDiscoveryRpc, createTrustRpc, runDiscovery } from "../lib/phase2-run.js";
 import {
   classifyRpcFailure,
   createConnectivityProbe,
@@ -54,6 +55,12 @@ function makeWorld({ count = 388, nextIds = { 10: 3, 323: 5, 344: 1, 387: 1 }, o
     if (trusted) return trusted;
     const [first, block] = request.params ?? [];
     switch (request.method) {
+      // Block headers (Phase 9 Option B: the trust sources' block-hash agreement).
+      case "eth_getBlockByNumber": {
+        const tag = String(request.params[0]);
+        if (!/^0x[0-9a-f]+$/i.test(tag)) return { error: { code: -32602, message: "named block tags are not served" } };
+        return { result: { number: tag, hash: `0x${"ab".repeat(16)}${BigInt(tag).toString(16).padStart(32, "0")}` } };
+      }
       case "eth_chainId": return { result: "0xc4" };
       case "eth_blockNumber": return { result: `0x${HEAD.toString(16)}` };
       case "eth_getCode": return { result: first.toLowerCase() === C.siteRegistry && BigInt(block) < DEPLOY ? "0x" : "0x6080" };
@@ -143,12 +150,18 @@ function testRpc(world, extra = {}) {
   return createRpc({ ...rpcOptionsFor(XLAYER_MAINNET, URLS), fetchImpl: world.fetch, timeoutMs: 2_000, retries: 0, backoffMs: 1, hedgeMs: 1, headGraceMs: 1, cooldownMs: 50, shuffle: false, ...extra });
 }
 
+// The approved trust-source client over the same synthetic chain (no network).
+function testTrustRpc(world) {
+  return createTrustRpc({ fetchImpl: world.fetch, timeoutMs: 2_000, retries: 0, backoffMs: 1, hedgeMs: 1, headGraceMs: 1, cooldownMs: 50 });
+}
+
 async function discover(world, { prisma = memoryPrisma(), connectivity = "default", wrap } = {}) {
   const base = testRpc(world);
   const rpc = wrap ? wrap(base) : base;
+  const trustRpc = testTrustRpc(world);
   const probe = connectivity === "default" ? createConnectivityProbe({ urls: base.urls, operatorOf: base.operatorOf, fetchImpl: world.fetch, timeoutMs: 1_000 }) : connectivity;
-  const result = await runDiscovery({ prisma, rpc, sleep: world.sleep, now: world.now, connectivity: probe, trust: world.trustPolicy });
-  return { result, prisma, rpc };
+  const result = await runDiscovery({ prisma, rpc, trustRpc, sleep: world.sleep, now: world.now, connectivity: probe, trust: world.trustPolicy });
+  return { result, prisma, rpc, trustRpc };
 }
 
 const failDrpcFor = (keys, until = () => Infinity, error = { code: -32603, message: "internal error" }) => (url, request, world) => {
@@ -495,4 +508,50 @@ test("trust: a new unapproved processor stops a full discovery with no Site writ
   assert.equal(prisma.writes.length, 0);
   assert.equal(JSON.stringify(prisma.sites), before, "existing site untouched");
   assert.equal(isOpenedRequests(world).length, 0, "no site enumeration after a trust failure");
+});
+
+// ---------------------------------------------------------------- Option B: trust sources vs the general pool
+
+test("Option B 10 and 12: a complete discovery records both approved sources; general reads keep the four-endpoint pool", async () => {
+  const APPROVED = ["https://rpc.xlayer.tech", "https://xlayer.drpc.org"];
+  // rpc.xlayer.tech refuses site-enumeration reads (opener): general discovery
+  // may use the other configured endpoints for those, trust reads may not.
+  const world = makeWorld({ hooks: { httpStatus: (url, list) => (url === APPROVED[0] && list.some((request) => request.method === "eth_call" && request.params[0].to.toLowerCase() === C.opener) ? 503 : null) } });
+  const { result, rpc, trustRpc } = await discover(world);
+  assert.equal(result.status, "COMPLETE", JSON.stringify(result.diagnostics?.unresolvedChecks ?? result.fatalError));
+  assert.equal(result.trust.verified, true);
+  assert.deepEqual(result.trust.sources.map((source) => [source.operator, source.endpoint]), [["okx", APPROVED[0]], ["drpc", APPROVED[1]]]);
+  assert.match(result.trust.blockHash, /^0x[0-9a-f]{64}$/);
+  // Trust-only reads (the factory owner Safe) went to the two approved sources only, and to both.
+  const safe = world.trustPolicy.factoryTrust.owner.address;
+  const trustOnly = world.requests.filter((request) => request.method === "eth_call" && request.params[0].to.toLowerCase() === safe);
+  assert.ok(trustOnly.length > 0);
+  assert.deepEqual([...new Set(trustOnly.map((request) => request.url))].sort(), [...APPROVED].sort());
+  // General enumeration fell back to the other configured endpoints, as before.
+  const opener = world.requests.filter((request) => request.method === "eth_call" && request.params[0].to.toLowerCase() === C.opener);
+  assert.ok(opener.some((request) => !APPROVED.includes(request.url)), "the general pool still fails over among its configured endpoints");
+  // The general pool itself is unchanged: four endpoints, TapeKit's labels.
+  assert.deepEqual([...rpc.urls], [...XLAYER_MAINNET.rpcs]);
+  assert.deepEqual([...xlayerSettings.rpcUrls], ["https://rpc.xlayer.tech", "https://xlayerrpc.okx.com", "https://xlayer.drpc.org", "https://196.rpc.thirdweb.com"]);
+  const pool = createDiscoveryRpc();
+  assert.deepEqual([...pool.urls], [...xlayerSettings.rpcUrls]);
+  assert.deepEqual(pool.urls.map((url) => pool.operatorOf(url)), ["okx", "okx", "drpc", "okx"]);
+  assert.equal(pool.quorum, 2);
+  assert.deepEqual([...trustRpc.urls].sort(), [...APPROVED].sort());
+});
+
+test("Option B 12: file retrieval and scan wiring keep the general pool; the trust client is separate", () => {
+  const read = (relative) => readFileSync(new URL(`../${relative}`, import.meta.url), "utf8");
+  const scan = read("scripts/phase5-scan.js");
+  assert.match(scan, /kernel: createKernel\(\{ rpcUrls: \{ \[xlayerSettings\.chainId\]: xlayerSettings\.rpcUrls \} \}\)/, "file retrieval keeps the four-endpoint pool");
+  assert.match(scan, /rpc: createDiscoveryRpc\(\),\s*trustRpc: createTrustRpc\(\),/);
+  assert.match(read("scripts/phase2-discover.js"), /rpc: createDiscoveryRpc\(\),\s*trustRpc: createTrustRpc\(\),/);
+  assert.match(read("scripts/phase3-read-files.js"), /createKernel\(\{ rpcUrls: \{ \[chain\]: xlayerSettings\.rpcUrls \} \}\)/);
+  assert.match(read("config/settings.js"), /rpcUrls: XLAYER_MAINNET\.rpcs,/);
+  const phase5 = read("lib/phase5-scan.js");
+  assert.match(phase5, /discover\(\{ prisma, rpc, trustRpc, log/);
+  assert.match(phase5, /verifyTrust\(\{ rpc, trustRpc, sites, log \}\)/);
+  assert.equal((phase5.match(/sources: (?:result\.trust|checked)\.sources \?\? null/g) ?? []).length, 3, "both trust outcomes record the sources");
+  const run = read("lib/phase2-run.js");
+  assert.match(run, /export function createDiscoveryRpc\(\) \{\n  return createRpc\(\{\n    \.\.\.rpcOptionsFor\(XLAYER_MAINNET, xlayerSettings\.rpcUrls\),/, "the general client is unchanged");
 });
