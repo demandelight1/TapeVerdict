@@ -187,7 +187,13 @@ Each current file's Phase 3 status (read from the File rows Phase 3 just reconci
 - `MISSING_FINGERPRINT`;
 - `INVALID_UTF8`;
 - `SKIPPED_TOO_LARGE`;
-- `SKIPPED_UNSUPPORTED`.
+- `SKIPPED_UNSUPPORTED`;
+- the untyped-content outcomes of Priority 1 (`SKIPPED_UNSUPPORTED_TEXT`, `SKIPPED_AMBIGUOUS`, `SKIPPED_*_USED`);
+- the Phase 9 S3 payload-graph outcomes (`SKIPPED_COMPRESSED_APP`, `PAYLOAD_FAMILY_UNRESOLVED`, `PAYLOAD_UNRESOLVED`, `MANIFEST_HASH_MISMATCH`, `DECOMPRESSION_FAILED`, `DECOMPRESSED_TOO_LARGE`, `DECODER_UNSUPPORTED`, `GRAPH_LIMIT_REACHED`).
+
+The payload graph's site outcome travels with the Phase 3 result into Phase 4. A `PARTIAL` or `NOT_RUN` graph is a content outcome, counted in `sitesWithGraphIncomplete`. Only a graph that stopped with an error (`GRAPH_ERROR`) is an operational failure (`PAYLOAD_GRAPH_ERROR`, scan PARTIAL).
+
+Phase 9 S4: Phase 3 inspects verified derived content inside the graph pass, under the same site budget, and stores `DerivedContent`, `DerivedCheckRun` and derived `Sign` rows. `INSPECTED_DECOMPRESSED` is not a content outcome: Phase 4 accepts it only against current stored results, otherwise it reports `DERIVED_INSPECTION_INCOMPLETE`. The skip check loads the site's derived rows, and the counters `derivedUnitsInspected` and `derivedUnitsComplete` record each scan's derived inspections.
 
 These make that site's inspection incomplete, so it is GREY unless a current RED sign applies. They are never reclassified as verified and the content is never stored. **They do not affect the scan status.**
 

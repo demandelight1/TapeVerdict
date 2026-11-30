@@ -234,3 +234,193 @@ Phase 9 found 359 files declared `application/octet-stream` that were skipped as
 | Size, fingerprint, integrity or retrieval outcomes | As before | **Incomplete** |
 
 Text that no detector supports is **never** passed to the detectors as if it were a supported type, so a zero-finding result can never stand in for inspection. Support for `.txt`/`.md` and decompress-and-scan of payloads are separate, future tasks.
+
+### Later change (Phase 9, stage S1, R-23): declared compressed, archive and executable types
+
+Declared compression, archive or WebAssembly types used to take the binary skip before any fingerprint check or retrieval, and Phase 4 counted them as media. They are now **candidates**, handled exactly like untyped files: retrieved, verified with `verifyReadResult` within the unchanged 2 MiB limit, and classified from their bytes.
+
+- **Declared MIME → format** (`DECLARED_CONTAINER_MIME_TYPES`):
+  - `application/gzip`, `application/x-gzip` → gzip;
+  - `application/zlib`, `application/deflate`, `application/x-deflate` → deflate;
+  - `application/x-brotli`, `application/brotli` → brotli;
+  - `application/zstd`, `application/x-zstd` → zstd;
+  - `application/x-xz` → xz;
+  - `application/x-bzip2`, `application/x-bzip` → bzip2;
+  - `application/zip`, `application/x-zip-compressed` → zip;
+  - `application/x-tar`, `application/x-gtar` → tar;
+  - `application/x-7z-compressed` → 7z;
+  - `application/vnd.rar`, `application/x-rar-compressed` → rar;
+  - `application/wasm` → wasm.
+- **Declared extension → format** (`DECLARED_CONTAINER_EXTENSIONS`):
+  - `.gz`, `.svgz` → gzip; `.tgz` → tar+gzip;
+  - `.deflate`, `.zz` → deflate; `.br` → brotli;
+  - `.zst`, `.xz`, `.bz2`, `.zip`, `.tar`, `.7z`, `.rar`;
+  - `.wasm` → wasm.
+  - `.gz` and `.svgz` left `BINARY_EXTENSIONS`.
+  - An extension counts when the MIME is empty, `text/plain`, unrecognised, or a contradicting passive type.
+- **Unchanged:**
+  - a supported text extension with a container MIME (for example `app.js` + `application/gzip`) is still `CONFLICTING_FILE_TYPE` (incomplete);
+  - declared images, audio, video, fonts and PDF keep the intentional skip, **not byte-verified and not retrieved**.
+- **Classification follows the bytes.** A declaration the bytes contradict is recorded in the content note ("declared gzip but the verified bytes are …").
+  - A two-byte zlib header is trusted only for declared deflate.
+  - Raw deflate and Brotli have no signature, so without decoding (stage S2) they are ambiguous or unsupported, which is **incomplete**.
+  - Usage evidence (reference plus decoding, extraction or WebAssembly code in verified files) makes compressed, archive or WebAssembly content incomplete; without it, it is a visible fact.
+- **No decoding, extraction or recursion** happens in S1. Recognising a compression signature never counts as inspecting the content.
+
+### Later change (Phase 9, stage S2): bounded decoders and the TapePack parser (infrastructure only)
+
+`lib/phase3-decode.js` and `lib/phase3-tapepack.js` provide decoding and parsing for the later payload-graph stage (S3). **No scan, rating or detector uses them yet**, so S2 changes no file outcome and no rating. *(Superseded by stage S3 below: the payload graph now uses them; no detector or rating code does.)*
+
+**Decoders:**
+- **Encodings:** gzip, zlib-wrapped deflate, raw deflate and Brotli, all through streaming `node:zlib` (no synchronous decompression; a static test enforces this).
+- **Selection is evidence-only, with no probing or fallback:**
+  - gzip by its signature;
+  - zlib by a deflate declaration plus a valid zlib header;
+  - raw deflate by a deflate declaration without a zlib header, or a trusted verified-manifest hint;
+  - Brotli only by its MIME type, the `.br` extension or a trusted hint.
+- **Input:** only bytes wrapped by `verifiedPayload` (re-hashed against their recorded SHA-256) are decoded.
+- **Limits** (`DECODE_LIMITS`): depth 3, 1,024 payloads per site, 16 MiB per payload, 128 MiB per site, 50× expansion ratio, 10 s per payload, 120 s per site, 4 concurrent decodes.
+  - Ratio = decoded bytes so far ÷ total verified input bytes, checked on every output chunk, with outputs under 65,536 bytes exempt.
+  - Every chunk passes the payload, site and ratio checks before it is kept.
+  - A failed check, timeout or cancellation destroys the stream, so the zlib engine stops consuming input.
+- **Trailing input** after the end of a compressed stream is rejected (zlib, raw deflate and Brotli would otherwise silently ignore it).
+- **Failures:** every failure is structured (`DECOMPRESSION_FAILED:*`, `LIMIT:*`, `CANCELLED`, `INPUT_NOT_VERIFIED`, `DECODER_UNSUPPORTED`). A successful decode is **not** an inspection.
+
+**TapePack:** a static, independent parser of the `TPK1` container (format as implemented by `@tapepack/core 0.2.4`, MIT, © 2026 thewho).
+- **Header:** version 1 only, 1–5,000 entries, paths of 1–1,024 bytes of valid UTF-8.
+- **Paths:** safe relative paths only (no traversal, absolute, drive or URL paths, no control characters, no empty segments).
+- **Ranges:** entries must lie inside the data area, and non-empty ranges must not overlap.
+- **Duplicates** resolve to the later entry, as in the loader.
+- **Special entries** (`.tpk-boot.js`, `.tpk-del.txt`, `.tpk-index.json`) are labelled.
+- **Output:** byte ranges only; nothing is extracted or written.
+
+### Later change (Phase 9, stage S3, R-13a): the payload graph and `File.provenance`
+
+**What it adds:** a third pass in `processSiteFiles` that builds a static payload graph over the evidence passes 1–2 just verified, and records each payload's provenance. Modules:
+- `lib/phase3-graph.js`: `buildPayloadGraph` (traversal, families, obsolete releases, outcomes);
+- `lib/phase3-references.js`: literal reference extraction and safe resolution;
+- `lib/phase3-provenance.js`: the bounded, versioned `File.provenance` record (`buildProvenanceRecord`, `parseProvenance`, `provenanceMatchesFile`).
+
+**What it never does:**
+- retrieve anything (children are inventory files that passes 1–2 already retrieved and verified; the graph re-reads stored bytes through `loadStoredContent`, which re-checks size and on-chain fingerprint, and `verifiedPayload` re-hashes them again);
+- execute, render, fetch or extract to disk;
+- run a detector on decoded content (that is stage S4);
+- replace a status that Priority 1 made incomplete. Only a fact status can change, and only positively identified data or obsolete-release content stays a fact.
+
+**Roots and references:**
+- **Roots:** the verified HTML, JavaScript, SVG, JSON and CSS of pass 1.
+- **Reference sources:** JSON strings (manifest files, inline `<script type="application/json">`, decoded JSON) with their key path, role key and hints (`sha256`, `rawSha256`, `gzip`, `encoding`); quoted literals and template heads in JavaScript, HTML and SVG; CSS `url()` and `@import`; TapePack entry tables; references inside decoded payloads and entries.
+- **Evidence:** every edge records its parent path, the parent's fingerprint and verification basis, the source kind, key and offset, the occurrence count and the depth.
+- **Admission:** a plain literal in a root counts only if verified site code has decoding machinery for that payload kind (the Priority 1 standard). Manifest entries and strings inside decoded payloads count on their own.
+- **Resolution:** against the parent's directory and against the site root (CSS uses only its own file). The result is canonicalised with TapeKit's `normalizePath` and must match an inventory file of the same site. Foreign origins and other schemes are never followed (check Y3 covers them).
+- **Incomplete references:** traversal, malformed paths, an unpaired-surrogate string, a reference matching two files, and two inventory rows aliasing one path are each incomplete.
+
+**Nodes and outcomes:**
+- **Nodes:** every candidate except byte-verified passive binaries, plus every distinct effective TapePack entry. Each counts once against the 1,024-node site budget, with repeats and aliases deduplicated.
+- **Traversal:** breadth-first, one node at a time in (depth, path) order, so it is deterministic. Each node is expanded once, at its shortest depth; a cycle adds a parent and nothing else.
+- **Budget:** the shared S2 site budget (depth 3, 16 MiB per payload, 128 MiB per site, 50× with the under-64-KiB exemption, 10 s, 120 s, 4 decodes) is never reset per manifest or container.
+- **Unreached payloads** are decoded too, under the same budget, so that passive data, application code and release manifests can be told apart.
+
+| Situation | New status (only when the Priority 1 status was a fact) |
+|---|---|
+| Reached and application content (code or markup, a manifest of payloads, a container with application entries) | `SKIPPED_COMPRESSED_APP` (incomplete until S4) |
+| Reached, or unreached, and positively identified passive data | `SKIPPED_COMPRESSED_DATA` (fact) |
+| Unreached and listed only by a positively obsolete release manifest | `SKIPPED_OBSOLETE_RELEASE` (fact) |
+| Unreached member of a demonstrated application family | `PAYLOAD_FAMILY_UNRESOLVED` |
+| Unreached application or ambiguous content, under a dynamic loader prefix, or stored content unavailable | `PAYLOAD_UNRESOLVED` |
+| A manifest `sha256` or `rawSha256` disagrees | `MANIFEST_HASH_MISMATCH` |
+| Malformed stream, missing signature, or invalid TapePack table | `DECOMPRESSION_FAILED` |
+| Decoded output over 16 MiB | `DECOMPRESSED_TOO_LARGE` |
+| Relevant payload in zstd, xz or bzip2 | `DECODER_UNSUPPORTED` (an unrelated one stays a fact) |
+| Depth, count, ratio, byte or time ceiling | `GRAPH_LIMIT_REACHED` |
+| Archive or WebAssembly reached by the graph | `SKIPPED_ARCHIVE_USED` / `SKIPPED_EXECUTABLE_USED` |
+
+**Families and obsolete releases:**
+- **Families:** a family is the naming pattern (directory, hash segment, inner extension, compression suffixes) of a reached or Priority-1-used application payload. Membership of unreached siblings is recorded as inferred (`observed: false`). Decompression machinery alone never creates a family.
+- **Obsolete releases:** an unreached, decoded release manifest is obsolete only if it has the same format and top-level keys as a current (reached) release manifest and either has an older ordering field (`release`, `version`, `build`, `sequence`, `createdAt`, ...) or is listed under a supersession key (`previous`, `supersedes`, ...) by the current manifest. A dynamic loader prefix covering the file blocks obsolescence.
+
+**Declared media:**
+- Ordinary references (`<img>`, CSS backgrounds, `gzip: false` manifest entries) keep the intentional skip, with no retrieval.
+- A verified manifest entry that declares a declared-media file an encoded payload (`gzip: true` or an `encoding`) makes the graph PARTIAL (`DECLARED_MEDIA_ENCODED`). The file is still not retrieved: the override that would retrieve and inspect it remains unresolved.
+
+**Site outcome and persistence:**
+- **`graph.status`:** `COMPLETE`, `PARTIAL` (with bounded reasons and an exact count) or `NOT_RUN` (dry run, inactive site, failed inventory). It is returned in the Phase 3 result next to `inventory`.
+- **A graph exception** is `PARTIAL` with `GRAPH_ERROR`, never `COMPLETE`.
+- **Provenance records:** every graph node, and every root with edges or issues, gets a `File.provenance` record. Passes 1–2 clear provenance on every file they write, so a record always belongs to the current read.
+- **Migration:** `File.provenance` is a nullable `JSONB` column added by `prisma/migrations/20261129150000_phase9_file_provenance` (additive; reverse: `ALTER TABLE "File" DROP COLUMN "provenance"`). It **must be applied, and the Prisma client regenerated, before any scan runs this code**; until then a scan cannot write the new field.
+
+**Provenance record (version 1):**
+- **Contents:**
+  - `node`: path, role, content class, format, encoding and decode result, depth, reached, outcome, status, `inspection: "not-inspected"`, family, obsolete;
+  - `verification`: basis `on-chain-fingerprint`, fingerprint;
+  - `parents` (≤ 32), `rootPaths` (≤ 8 shortest paths);
+  - `children` (counts and up to 32 unresolved references);
+  - `embedded` (≤ 256 TapePack entries, each with basis `parent-container`, offset, length, class, status and up to 4 parents);
+  - `issues`.
+- **Totals:** always exact (`parentCount`, `rootPathCount`, `embeddedCount`, ...), and every cut sets a `truncated` flag.
+- **64 KiB ceiling:** a record over 64 KiB keeps only node, verification and totals, with `limits: "provenance-truncated"`.
+- **Truncation is not completeness:** completeness comes from the traversal, never from what fits in the record.
+
+#### S3 acceptance corrections (these supersede the matching points above)
+
+**Malformed payloads are judged by relevance.** A malformed or undecodable payload (a bad stream, an invalid TapePack table or an unsupported encoding) is incomplete when it is relevant to the application. It is relevant when any of these holds:
+- it is reached by a verified reference, or was shown to be used by Priority 1;
+- it belongs to a demonstrated application family;
+- it lies under a dynamic loader prefix;
+- its name marks it as code;
+- verified code on the site can consume its kind (a decoder, a TapePack loader, or code built from fetched bytes), so relevance cannot be ruled out.
+
+Only a payload with none of these signals is demonstrably unrelated. It keeps its visible Priority 1 status (never "passive" and never "obsolete"), with outcome `decode-failed-unrelated` in provenance and no graph reason.
+
+**A string literal counts only in a loading or consumption context:**
+- **Loads (always an application reference):**
+  - static and dynamic `import`, `export … from`;
+  - `<script src>`, `<link rel=modulepreload>`, and script/worker preloads;
+  - `new Worker` / `new SharedWorker`, `importScripts`, `serviceWorker.register`.
+- **Fetch-like calls** (`fetch`, XHR `open`, `new URL`): an application reference only when the same verified file can consume that payload kind (decompression, WebAssembly, an archive or TapePack reader, or code built from the fetched bytes with `URL.createObjectURL`, `new Function` or `eval`).
+- **Format-specific loader:** a verified TapePack loader, recognised by the TPK1 magic check and a `[["<name>.tpk", flags], …]` volume table (also in minified copies). Each volume resolves at the loading document's base plus the page's declared `TPK` prefix; flag bit 1 is a gzip hint.
+- **Asset references** (images, media, stylesheets, CSS `url()`/`@import`, links, frames) and **bare strings** are only possible references. They are recorded in provenance as `possible-reference` and are never edges.
+- **Unchanged:** manifest entries keep their own semantics, and plain strings inside an already-followed application payload remain references.
+
+**Each format resolves against its own base:**
+
+| Source | Base |
+|---|---|
+| HTML attributes, inline scripts and inline JSON | The document (`<base href>` honoured) |
+| CSS | The stylesheet |
+| Import specifiers, `import()`, `importScripts`, `new URL(x, import.meta.url)` | The module or script itself |
+| Classic `new Worker`, `fetch` and similar calls | The verified document(s) that load the script |
+| JSON manifests | A declared top-level base (`base`, `baseUrl`, `basePath`, `publicPath`, …); a relative base is relative to the manifest |
+| TapePack entries | The TapePack namespace (other entries of the same container first) |
+| Root-relative `/paths` | The site root |
+
+Two bases are tried only when the base genuinely cannot be established: manifest data with no declared base, decoded content inserted into an unknown document, or a script whose loading document is unknown. Only then, and only if two real inventory files match, is the reference `CHILD_AMBIGUOUS`.
+
+### Later change (Phase 9, stage S4, R-13b): inspection of verified derived content
+
+**Where it runs:** Phase 3's payload graph now inspects each verified derived unit (a decompressed payload, or an application entry of a TapePack container) **inside the S2 `withDecodedPayload` callback**, under the same site budget. Nothing is decoded twice for several parents, and decoded bytes are released when the callback returns.
+- The adapter is `lib/phase4-derived.js` (`inspectDerivedUnit`). It calls the nine existing detectors exactly as the ordinary path does, under the unit's logical path, plus the existing wallet-use and outside-reference functions.
+- The graph receives the inspector as a callback and never imports detector code.
+
+**Which units are inspected:**
+- application text in a scannable format (HTML, SVG, JavaScript, CSS, by extension or, failing that, by content sniff with a synthesized extension);
+- JSON that names payloads (a manifest).
+
+Pure data JSON is parsed for the graph only. Application content with no supported format (for example `.ts`, WebAssembly entries) is an incomplete unit.
+
+**Unit identity:**
+- the original inventory file and its on-chain fingerprint;
+- the logical path (`code/app.1a2b.js`, `g0.tpk#a.js`) and format;
+- the derived SHA-256 (of the decoded or embedded bytes, never presented as on-chain);
+- the derivation chain (`gzip`, `gzip>tpk-entry`, …) and verification basis (`on-chain-fingerprint+decode` or `parent-container`).
+
+**Persistence** (migration `20261130120000_phase9_derived_content`, not applied to any real database):
+- `DerivedContent`: one row per unit, unique on file, file fingerprint, logical path, format and derived hash. It holds bounded wallet and outside-reference evidence (true totals, truncation flag, `analysed`).
+- `DerivedCheckRun`: one row per unit, check and ruleset version.
+- Derived `Sign` rows: `fileId` is the original file, `contentSha256` its on-chain fingerprint, and `derivedContentId` the unit. Replacement is per unit and check; a FAILED or NOT_RUN check leaves earlier signs untouched.
+- `File.provenance.inspection` lists the units (bounded) with their exact count and a digest of the set, so Phase 4 can verify the stored rows.
+
+**Status:**
+- **The claim:** a reached (or Priority-1-used) application payload whose every required unit completed all nine checks, with no graph issue, limit, decode failure or mismatch, gets `INSPECTED_DECOMPRESSED`. This is a claim that Phase 4 verifies.
+- **If the results cannot be stored,** the file keeps its uninspected status.
+- **Never cleared by S4:** unreached, unresolved or malformed payloads stay incomplete, though their findings (for example a RED) are still recorded.

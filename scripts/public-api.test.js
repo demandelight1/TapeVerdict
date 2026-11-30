@@ -77,7 +77,8 @@ const REPORT = {
 test("report: known site with several current findings", async () => {
   const { status, body } = await siteReportResponse("7.2.1.tape", async (chain, address) => (chain === 196 && address === "7.2.1.tape" ? REPORT : null));
   assert.equal(status, 200);
-  assert.deepEqual(Object.keys(body).sort(), ["facts", "findingCount", "findings", "inspection", "lastChanged", "lastChecked", "olderFindingCount", "rating", "site", "version"]);
+  // Version 1 fields are never removed; Phase 9 S5 added derivedContent and payloadGraph.
+  assert.deepEqual(Object.keys(body).sort(), ["derivedContent", "facts", "findingCount", "findings", "inspection", "lastChanged", "lastChecked", "olderFindingCount", "payloadGraph", "rating", "site", "version"]);
   assert.equal(body.rating.value, "YELLOW");
   assert.equal(body.rating.meaning, "Be careful.");
   assert.equal(body.findingCount, 3, "stale and removed-file signs are not current");

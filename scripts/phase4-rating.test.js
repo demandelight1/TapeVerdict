@@ -5,7 +5,8 @@ import path from "node:path";
 import test from "node:test";
 import { xlayerSettings } from "../config/settings.js";
 import { DANGER_CHECKS, detectY3 } from "../lib/phase4-checks.js";
-import { expectedStoragePath, sha256 } from "../lib/phase3-files.js";
+import { expectedStoragePath, GRAPH_DEPENDENT_FACT_STATUSES, sha256 } from "../lib/phase3-files.js";
+import { buildProvenanceRecord } from "../lib/phase3-provenance.js";
 import {
   buildSiteReport,
   calculateSiteRating,
@@ -106,11 +107,26 @@ function memoryPrisma({ sites = [], signs = [], runs = [] } = {}) {
 
 // ---------------------------------------------------------------- pure fixtures
 
+// Phase 9 S3: a compressed, archive or executable fact is only a fact when the
+// payload graph traversed the file's current content. Fixtures for such rows
+// carry the record S3 writes, unless a test sets provenance itself.
+function graphRecordFor(record, extra = {}) {
+  return buildProvenanceRecord({
+    graphRun: "test-run",
+    node: { path: record.path, role: "unknown", contentClass: "compressed", format: null, encoding: null, depth: 1, reached: false, outcome: "data", status: record.downloadStatus, family: null, obsolete: null, ...extra.node },
+    verification: { basis: "on-chain-fingerprint", fingerprint: record.fingerprint, contentSha256: record.fingerprint },
+    parents: [], rootPaths: [], rootPathCount: 0, children: { count: 0, resolved: 0, unresolved: 0, unresolvedRefs: [] }, embedded: [], issues: extra.issues ?? [],
+  });
+}
+const withGraphRecord = (record, overrides) => (GRAPH_DEPENDENT_FACT_STATUSES.has(record.downloadStatus) && !Object.hasOwn(overrides ?? {}, "provenance")
+  ? { ...record, provenance: graphRecordFor(record) }
+  : record);
+
 let nextId = 1000;
 function file(pathName, overrides = {}) {
   const id = overrides.id ?? nextId++;
   const contentSha256 = overrides.contentSha256 ?? hashOf(`${pathName}:${id}`);
-  return {
+  const record = {
     id,
     siteId: 1,
     path: pathName,
@@ -124,6 +140,7 @@ function file(pathName, overrides = {}) {
     changeStatus: "UNCHANGED",
     ...overrides,
   };
+  return withGraphRecord(record, overrides);
 }
 
 function runsFor(files, overrides = {}) {
@@ -311,7 +328,7 @@ test("file facts separate checked, binary-skipped, and unchecked files and sum c
     files: [html, js, partial, image, broken, removed],
     checkRuns: runsFor([html, js, partial], { [`${partial.id}:Y2`]: CHECK_RUN_STATUS.LIMITED }),
   });
-  assert.deepEqual(report.facts.files, { total: 5, checked: 2, binarySkipped: 1, mediaSkipped: 1, otherBinarySkipped: 0, notInspected: { executable: 0, archive: 0, compressed: 0 }, notChecked: 2, checkedBytes: 4600 });
+  assert.deepEqual(report.facts.files, { total: 5, checked: 2, binarySkipped: 1, mediaSkipped: 1, otherBinarySkipped: 0, notInspected: { executable: 0, archive: 0, compressed: 0, obsolete: 0 }, notChecked: 2, checkedBytes: 4600 });
   assert.equal(report.facts.lastChanged.toISOString(), "2026-11-20T10:00:00.000Z");
   assert.equal(report.facts.lastChecked.toISOString(), "2026-11-21T10:00:00.000Z");
   assert.equal(report.facts.lastInspectionComplete, false, "no inspection attempt in this call");
@@ -333,10 +350,10 @@ async function storeSite(projectRoot, siteId, entries) {
     await mkdir(path.dirname(path.resolve(projectRoot, storagePath)), { recursive: true });
     await writeFile(path.resolve(projectRoot, storagePath), bytes(entry.content));
     const digest = sha256(bytes(entry.content));
-    files.push({
+    files.push(withGraphRecord({
       id, siteId, path: entry.path, type: entry.type ?? "", size: bytes(entry.content).length, fingerprint: digest, contentSha256: digest,
       storagePath, integrityStatus: "VERIFIED", downloadStatus: "DOWNLOADED_VERIFIED", changeStatus: "NEW", ...entry.overrides,
-    });
+    }, entry.overrides));
   }
   return { id: siteId, address: `${siteId}.2.344.tape`, chain: 196, active: true, name: null, files };
 }
@@ -369,7 +386,7 @@ test("rateSite inspects, runs all nine checks, records runs, and persists GREEN 
     assert.equal(report.effectiveColour, "GREEN");
     assert.equal(report.facts.lastChecked, at);
     assert.equal(report.facts.lastInspectionComplete, true);
-    assert.deepEqual(report.facts.files, { total: 3, checked: 2, binarySkipped: 1, mediaSkipped: 1, otherBinarySkipped: 0, notInspected: { executable: 0, archive: 0, compressed: 0 }, notChecked: 0, checkedBytes: siteRecord.files[0].size + siteRecord.files[1].size });
+    assert.deepEqual(report.facts.files, { total: 3, checked: 2, binarySkipped: 1, mediaSkipped: 1, otherBinarySkipped: 0, notInspected: { executable: 0, archive: 0, compressed: 0, obsolete: 0 }, notChecked: 0, checkedBytes: siteRecord.files[0].size + siteRecord.files[1].size });
     assert.equal(report.facts.usesWallet.status, "NO");
     assert.equal(report.facts.staticReferences.status, "NONE_FOUND");
     assert.equal(report.facts.fullyOnChain.status, "UNKNOWN", "no gateway record of blocked requests exists");
@@ -700,11 +717,19 @@ test("wallet-use fact: YES from real wallet code anywhere on the site, NO only a
       const siteRecord = await storeSite(projectRoot, siteId, entries);
       return (await rateSite({ siteRecord, prisma: memoryPrisma({ sites: [{ ...siteRecord, files: undefined }] }), projectRoot, inventory })).report.facts.usesWallet;
     };
+    // Owner-approved definition (Phase 9 S4 correction): YES needs wallet
+    // account access or an authorised wallet action. A provider reference or
+    // an imported wallet library is capability only (cases 1 and 3, below).
+    // Transaction / approval / signing ownership comes from bounded static
+    // context, never a variable name: an unattributable call is unresolved
+    // (UNKNOWN, case 2b below).
     const yes = [
-      ["1 window.ethereum", 'const provider = window.ethereum;'],
-      ["2 wallet request", 'provider.request({ method: "eth_requestAccounts" });'],
-      ["3 wallet library", 'import { BrowserProvider } from "ethers";\nexport const p = new BrowserProvider(x);'],
+      ["2 wallet request", 'const provider = window.ethereum;\nprovider.request({ method: "eth_requestAccounts" });'],
       ["4 ordinary wallet site", 'async function connect() { return window.ethereum.request({ method: "eth_requestAccounts" }); }'],
+    ];
+    const capabilityOnly = [
+      ["1 window.ethereum", 'const provider = window.ethereum;'],
+      ["3 wallet library", 'import { BrowserProvider } from "ethers";\nexport const p = new BrowserProvider(x);'],
     ];
     let siteId = 30;
     for (const [label, content] of yes) {
@@ -712,6 +737,14 @@ test("wallet-use fact: YES from real wallet code anywhere on the site, NO only a
       assert.equal(fact.status, "YES", label);
       assert.equal(fact.evidence[0].path, "app.js", label);
       assert.ok(fact.evidence[0].line > 0, label);
+    }
+    const unresolved = await factFor(siteId++, [{ path: "index.html", content: CLEAN_HTML }, { path: "app.js", content: "async function pay(x, t) { return x.sendTransaction(t); }" }]);
+    assert.equal(unresolved.status, "UNKNOWN", "2b a wallet-authorised call whose ownership cannot be established is not YES and prevents NO");
+    assert.equal(unresolved.unresolved[0].path, "app.js");
+    for (const [label, content] of capabilityOnly) {
+      const fact = await factFor(siteId++, [{ path: "index.html", content: CLEAN_HTML }, { path: "app.js", content }]);
+      assert.equal(fact.status, "NO", `${label}: capability alone is not wallet use`);
+      assert.equal(fact.capability[0].path, "app.js", `${label}: the capability is still reported`);
     }
     const no = [
       ["5 bare RPC string", 'const m = "eth_requestAccounts";'],
@@ -729,7 +762,7 @@ test("wallet-use fact: YES from real wallet code anywhere on the site, NO only a
     const oneFile = await factFor(siteId++, [{ path: "index.html", content: html }, { path: "app.js", content: CLEAN_JS }, { path: "styles.css", content: "body{color:red}" }]);
     assert.equal(oneFile.status, "YES", "10 evidence in one current file is enough for the site");
     assert.equal(oneFile.evidence[0].path, "index.html");
-    const partialYes = await factFor(siteId++, [{ path: "app.js", content: yes[0][1] }], { status: "PARTIAL", reason: "truncated" });
+    const partialYes = await factFor(siteId++, [{ path: "app.js", content: yes[1][1] }], { status: "PARTIAL", reason: "truncated" });
     assert.equal(partialYes.status, "YES", "found wallet evidence stands even when inspection is incomplete");
   });
 });
@@ -811,7 +844,9 @@ test("static references allow wallet reads and the configured public nodes only"
     const walletRead = await rated([{ path: "app.js", content: 'const block = await window.ethereum.request({ method: "eth_blockNumber" });\nconst provider = new ethers.BrowserProvider(window.ethereum);' }]);
     assert.equal(walletRead.facts.staticReferences.status, "NONE_FOUND", "2 window.ethereum reads");
     assert.equal(walletRead.facts.fullyOnChain.status, "UNKNOWN", "2 subject to the gateway-evidence requirement");
-    assert.equal(walletRead.facts.usesWallet.status, "YES");
+    // Read-only provider queries are wallet capability, not wallet use (owner-approved definition).
+    assert.equal(walletRead.facts.usesWallet.status, "NO");
+    assert.ok(walletRead.facts.usesWallet.capability.length >= 1);
 
     // 3–5. Ordinary links, external APIs and external WebSockets.
     assert.equal((await rated([{ path: "index.html", content: '<a href="https://example.com/docs">Docs</a>' }])).facts.fullyOnChain.status, "NO", "3 external hyperlink");
@@ -1162,7 +1197,7 @@ test("file facts and reasons distinguish media, other binary, executable, archiv
   assert.equal(green.automaticColour, "GREEN");
   assert.deepEqual(green.facts.files, {
     total: 6, checked: 1, binarySkipped: 2, mediaSkipped: 1, otherBinarySkipped: 1,
-    notInspected: { executable: 1, archive: 1, compressed: 1 }, notChecked: 0, checkedBytes: 500,
+    notInspected: { executable: 1, archive: 1, compressed: 1, obsolete: 0 }, notChecked: 0, checkedBytes: 500,
   });
   assert.match(green.colourReason, /3 WebAssembly, archive or compressed files could not be inspected; no inspected code was found to use them\./);
 
@@ -1195,7 +1230,9 @@ test("inspectSite never passes untyped (candidate) content to the danger checks"
 });
 
 test("reports stored before the octet-stream change are never treated as safely unchanged", () => {
-  assert.equal(REPORT_FACTS_VERSION, 3);
+  // Version 4 (Phase 9 S3) adds facts.graph; version 5 (S5) adds
+  // facts.derivedIntegrity. Every older report is re-rated.
+  assert.equal(REPORT_FACTS_VERSION, 5);
   const html = file("index.html");
   const files = [html];
   const report = rate({ files });
@@ -1204,4 +1241,74 @@ test("reports stored before the octet-stream change are never treated as safely 
   const verdict = isSafelyUnchanged({ site, files, signs: [], checkRuns: runsFor(files), phase3Result: { active: true, grey: false, stats: { errorCount: 0 }, inventory: { enumeration: "COMPLETE", reconciliation: "COMPLETE" } } });
   assert.equal(verdict.safe, false);
   assert.ok(verdict.reasons.some((entry) => entry.code === "OLD_REPORT_FORMAT"));
+});
+
+// ---------------------------------------------------------------- Phase 9 S1: R-23 declared containers
+
+const GZIP = "application/gzip";
+const WASM = "application/wasm";
+const declaredFile = (pathName, type, downloadStatus, overrides = {}) => file(pathName, { type, downloadStatus, ...overrides });
+
+test("R-23 Phase 4: declared containers are rated only from Phase 3's verified content classification", () => {
+  const html = file("index.html");
+  const cases = [
+    [GZIP, "app.js.gz", "SKIPPED_COMPRESSED", "GREEN", []],
+    [GZIP, "app.js.gz", "SKIPPED_COMPRESSED_USED", "GREY", ["FILE_COMPRESSED_USED"]],
+    [GZIP, "plain.gz", "SKIPPED_UNSUPPORTED_TEXT", "GREY", ["FILE_UNSUPPORTED_TEXT"]],
+    [GZIP, "noise.gz", "SKIPPED_AMBIGUOUS", "GREY", ["FILE_AMBIGUOUS_CONTENT"]],
+    [GZIP, "really-png.gz", "SKIPPED_BINARY_VERIFIED", "GREEN", []],
+    [WASM, "engine.wasm", "SKIPPED_EXECUTABLE", "GREEN", []],
+    [WASM, "engine.wasm", "SKIPPED_EXECUTABLE_USED", "GREY", ["FILE_EXECUTABLE_USED"]],
+    ["application/zip", "source.zip", "SKIPPED_ARCHIVE", "GREEN", []],
+    ["application/zip", "source.zip", "SKIPPED_ARCHIVE_USED", "GREY", ["FILE_ARCHIVE_USED"]],
+    // Never verified and identified: incomplete, never media.
+    [GZIP, "app.js.gz", "SKIPPED_BINARY", "GREY", ["FILE_NOT_VERIFIED"]], // legacy record from before S1
+    [WASM, "engine.wasm", "PENDING", "GREY", ["FILE_NOT_VERIFIED"]],
+    [GZIP, "app.js.gz", "INTEGRITY_FAILED", "GREY", ["FILE_NOT_VERIFIED"]],
+    [GZIP, "app.js.gz", "FAILED_RETRIEVAL", "GREY", ["FILE_NOT_VERIFIED"]],
+    ["application/zip", "huge.zip", "SKIPPED_TOO_LARGE", "GREY", ["FILE_TOO_LARGE"]],
+  ];
+  for (const [type, pathName, status, colour, codes] of cases) {
+    const report = rate({ files: [html, declaredFile(pathName, type, status)], checkRuns: runsFor([html]) });
+    assert.equal(report.automaticColour, colour, `${type} ${status}`);
+    assert.deepEqual(report.inspection.incompleteReasons.map((entry) => entry.code), codes, `${type} ${status}`);
+    assert.equal(report.facts.files.mediaSkipped, 0, `${type} ${status}: a declared container is never counted as media`);
+  }
+  const legacy = rate({ files: [html, declaredFile("app.js.gz", GZIP, "SKIPPED_BINARY")], checkRuns: runsFor([html]) });
+  assert.match(legacy.inspection.incompleteReasons[0].message, /app\.js\.gz is declared as compressed, archive or executable content, and its bytes have not been retrieved, verified and identified \(SKIPPED_BINARY\)/);
+});
+
+test("R-23 Phase 4: declared media keeps the intentional skip and is still counted as media", () => {
+  const html = file("index.html");
+  const media = [["logo.png", "image/png"], ["clip.mp4", "video/mp4"], ["song.mp3", "audio/mpeg"], ["font.woff2", "font/woff2"], ["doc.pdf", "application/pdf"]]
+    .map(([pathName, type]) => file(pathName, { type, downloadStatus: "SKIPPED_BINARY", integrityStatus: null, contentSha256: null, storagePath: null }));
+  const report = rate({ files: [html, ...media], checkRuns: runsFor([html]) });
+  assert.equal(report.automaticColour, "GREEN");
+  assert.equal(report.facts.files.mediaSkipped, 5);
+});
+
+test("R-23 Phase 4: an incomplete declared container outranks YELLOW but never hides RED", () => {
+  const html = file("index.html");
+  const js = file("app.js");
+  const used = declaredFile("app.js.gz", GZIP, "SKIPPED_COMPRESSED_USED");
+  assert.equal(rate({ files: [html, js, used], signs: [sign(js, "Y3", "YELLOW")], checkRuns: runsFor([html, js]) }).automaticColour, "GREY");
+  assert.equal(rate({ files: [html, js, used], signs: [sign(js, "R3", "RED")], checkRuns: runsFor([html, js]) }).automaticColour, "RED");
+  assert.equal(rate({ files: [html, js, declaredFile("data.csv.gz", GZIP, "SKIPPED_COMPRESSED")], signs: [sign(js, "Y3", "YELLOW")], checkRuns: runsFor([html, js]) }).automaticColour, "YELLOW");
+});
+
+test("R-23 inspectSite never passes declared compressed or executable content to the danger checks", async () => {
+  await withRoot("declared", async (projectRoot) => {
+    const siteRecord = await storeSite(projectRoot, 82, [
+      { path: "index.html", content: CLEAN_HTML },
+      // Verified bytes that look like script, persisted as a used compressed payload.
+      { path: "app.js.gz", type: GZIP, content: "<script>document.cookie</script>", overrides: { downloadStatus: "SKIPPED_COMPRESSED_USED" } },
+      { path: "engine.wasm", type: WASM, content: "wasm", overrides: { downloadStatus: "SKIPPED_EXECUTABLE" } },
+      { path: "legacy.js.gz", type: GZIP, binary: true },
+    ]);
+    const inspection = await inspectSite({ siteRecord, prisma: memoryPrisma({ sites: [{ ...siteRecord, files: undefined }] }), projectRoot, inventory: COMPLETE });
+    assert.deepEqual(inspection.files.map((entry) => [entry.path, entry.outcome]), [
+      ["index.html", "VERIFIED"], ["app.js.gz", "NOT_INSPECTED"], ["engine.wasm", "NOT_INSPECTED_FACT"], ["legacy.js.gz", "NOT_INSPECTED"],
+    ]);
+    assert.ok(inspection.runs.every((run) => run.fileId === siteRecord.files[0].id), "only index.html runs the nine checks");
+  });
 });

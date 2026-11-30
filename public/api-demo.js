@@ -15,6 +15,8 @@
       unexpected: "Unexpected response (HTTP {status}).", notChecked: "Not checked",
       site: "Site", chain: "Chain", findings: "Findings", wallet: "Uses a wallet", onchain: "Fully on-chain",
       check: "Check", reviewed: "Reviewed by hand", lastChecked: "Last checked", yes: "yes", no: "no", never: "never",
+      graph: "Payload graph", graphNone: "not recorded", derived: "Decompressed units checked",
+      derivedFindings: "Findings in decompressed or embedded content", inside: "inside", line: "line",
       meaning: { GREEN: "No danger signs found.", YELLOW: "Be careful.", RED: "Dangerous.", GREY: "Could not check.", NOT_CHECKED: "Not yet checked." },
     },
     zh: {
@@ -27,10 +29,13 @@
       unexpected: "意外的响应（HTTP {status}）。", notChecked: "未检查",
       site: "网站", chain: "链", findings: "检查结果", wallet: "使用钱包", onchain: "完全上链",
       check: "检查", reviewed: "人工复核", lastChecked: "最近检查", yes: "是", no: "否", never: "从未",
+      graph: "载荷图", graphNone: "未记录", derived: "已检查的解压单元",
+      derivedFindings: "解压或嵌入内容中的检查结果", inside: "位于", line: "行",
       meaning: { GREEN: "未发现危险迹象。", YELLOW: "请小心。", RED: "危险。", GREY: "无法检查。", NOT_CHECKED: "尚未检查。" },
     },
   };
-  var FACT = { zh: { YES: "是", NO: "否", UNKNOWN: "未知", COMPLETE: "完整", INCOMPLETE: "不完整", NOT_CHECKED: "未检查" } };
+  var FACT = { zh: { YES: "是", NO: "否", UNKNOWN: "未知", COMPLETE: "完整", INCOMPLETE: "不完整", NOT_CHECKED: "未检查", PARTIAL: "不完整", NOT_RUN: "未追踪" } };
+  var DERIVED_SHOWN = 5;
   // English unless this TapeVerdict server offers Chinese (its release gate is
   // open); the switch stays hidden otherwise.
   var lang = "en";
@@ -99,9 +104,25 @@
     [[t("site"), site.address + (site.name ? " · " + site.name : "")], [t("chain"), site.chainName],
      [t("findings"), body.findingCount], [t("wallet"), body.facts && fact(body.facts.usesWallet.status)],
      [t("onchain"), body.facts && fact(body.facts.fullyOnChain.status)], [t("check"), body.inspection && fact(body.inspection.status)],
+     // Fields added after version 1 are optional: older servers omit them.
+     [t("graph"), body.payloadGraph ? fact(body.payloadGraph.status) : t("graphNone")],
+     [t("derived"), body.derivedContent ? body.derivedContent.unitCount : 0],
      [t("reviewed"), rating.reviewedByHand ? t("yes") : t("no")], [t("lastChecked"), body.lastChecked || t("never")]]
       .forEach(function (row) { details.appendChild(el("dt", row[0])); details.appendChild(el("dd", row[1])); });
-    show([pill, meaning, details], false);
+    var nodes = [pill, meaning, details];
+    // Findings in decompressed or embedded content: "file" is the original
+    // verified file, derived.logicalPath the content inside it. Text only.
+    var derived = (body.findings || []).filter(function (finding) { return finding.source === "derived" && finding.derived; });
+    if (derived.length) {
+      var list = el("ul");
+      list.id = "derived-findings";
+      derived.slice(0, DERIVED_SHOWN).forEach(function (finding) {
+        var where = finding.derived.logicalPath + (finding.derived.line ? " (" + t("line") + " " + finding.derived.line + ")" : "");
+        list.appendChild(el("li", finding.level + " " + finding.checkId + ": " + finding.file + " → " + t("inside") + " " + where));
+      });
+      nodes.push(el("p", t("derivedFindings") + " (" + derived.length + ")"), list);
+    }
+    show(nodes, false);
   }
 
   async function load() {

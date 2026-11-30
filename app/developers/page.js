@@ -11,7 +11,11 @@ export async function generateMetadata() {
 }
 
 // Representative responses, shortened. Field names and types are the contract.
-// Taken from real responses on 2026-11-26.
+// The list example is taken from a real response on 2026-11-26. The report
+// example is illustrative (a placeholder site, not a real report) so that it
+// can show every field, including the Phase 9 ones (source, derived,
+// payloadGraph, derivedContent, usesWallet.capability/unresolved), whose
+// shapes follow lib/web/public-api.js (scripts/phase9-web.test.js).
 const LIST_EXAMPLE = `{
   "version": 1,
   "total": 126,
@@ -42,32 +46,68 @@ const LIST_EXAMPLE = `{
 
 const REPORT_EXAMPLE = `{
   "version": 1,
-  "site": { "address": "1.2.223.tape", "name": "SkillPass Control Room", "chain": 196,
+  "site": { "address": "1.2.123456.tape", "name": "Example Site", "chain": 196,
             "chainName": "X Layer", "active": true, "description": null, "links": { … } },
   "rating": {
     "value": "YELLOW", "checked": true, "meaning": "Be careful.",
     "detail": "At least one caution sign was found. …",
-    "reason": "Be careful. 6 YELLOW danger signs found.",
+    "reason": "Be careful. 7 YELLOW danger signs found.",
     "automatic": "YELLOW", "reviewedByHand": false, "override": null
   },
-  "findingCount": 6,
+  "findingCount": 7,
   "findings": [
     { "checkId": "Y2", "level": "YELLOW",
       "reason": "This site can ask your wallet to sign data you cannot read.",
-      "file": "assets/xlayer-C4R0iCWV.js",
-      "evidence": "assets/xlayer-C4R0iCWV.js:1:224038 Raw eth_sign wallet request …" }
+      "file": "assets/app-3f9c21.js",
+      "evidence": "assets/app-3f9c21.js:1:224038 Raw eth_sign wallet request …",
+      "source": "file", "derived": null },
+    { "checkId": "Y1", "level": "YELLOW",
+      "reason": "This site can ask for permission to spend unlimited tokens or all of your NFTs.",
+      "file": "bundle.tpk",
+      "evidence": "main.js:2:15 approve(router, 2n ** 256n - 1n)",
+      "source": "derived",
+      "derived": { "unitId": "dc_c146ceb890186d5d4862", "unitListed": true, "logicalPath": "main.js", "line": 2, "column": 15 } }
   ],
   "olderFindingCount": 0,
   "facts": {
-    "usesWallet":   { "status": "YES", "note": null, "evidenceCount": 20, "evidence": [ … ] },
+    "usesWallet":   { "status": "YES", "note": null, "evidenceCount": 20, "evidence": [ … ],
+                      "capabilityCount": 1, "capability": [ { "file": "bundle.tpk", "line": 1, "kind": "wallet-sdk", "detail": "…" } ],
+                      "unresolvedCount": 0, "unresolved": [],
+                      "definitions": { "YES": "YES: the site's own code accesses a wallet account …",
+                                       "NO": "NO: the inspection was complete, …", "UNKNOWN": "UNKNOWN: …",
+                                       "capability": "Wallet capability alone does not establish wallet use. …" } },
     "fullyOnChain": { "status": "UNKNOWN", "note": "Some external URLs could not be classified statically",
                       "evidenceCount": 20, "evidence": [ … ] },
     "files": { "listed": 17, "listedBytes": 2864446, "checked": 16, "checkedBytes": 2863286,
                "mediaSkipped": 1, "otherBinarySkipped": 0, "binarySkipped": 1,
-               "notInspected": { "executable": 0, "archive": 0, "compressed": 0 },
-               "notChecked": 0, "byStatus": { "SKIPPED_MEDIA": 1, "VERIFIED": 16 } }
+               "notInspected": { "executable": 0, "archive": 0, "compressed": 0, "obsolete": 0 },
+               "notChecked": 0, "byStatus": { "INSPECTED_DECOMPRESSED": 1, "SKIPPED_MEDIA": 1, "VERIFIED": 15 } }
   },
   "inspection": { "status": "COMPLETE", "complete": true, "problemCount": 0, "problems": [] },
+  "payloadGraph": { "status": "COMPLETE", "complete": true, "reasonCount": 0, "reasons": [],
+                    "applicationNodes": 1, "uninspectedApplicationNodes": 0,
+                    "derivedInspection": { "files": 1, "completeFiles": 1, "currentUnits": 2 } },
+  "derivedContent": {
+    "unitCount": 2, "shown": 2, "truncated": false,
+    "units": [
+      { "unitId": "dc_c146ceb890186d5d4862",
+        "originalFile": { "path": "bundle.tpk", "onChainFingerprint": "0xbbbb…" },
+        "logicalPath": "main.js", "format": "js",
+        "derivedSha256": "0xdddd…", "derivedBytes": 9120,
+        "derivation": ["tapepack-entry"], "verificationBasis": "entry-of-verified-container",
+        "inspection": { "status": "COMPLETE", "complete": true,
+                        "checks": [ { "checkId": "R1", "status": "COMPLETE", "findingCount": 0 }, … ] },
+        "provenance": { "container": "bundle.tpk", "entry": "main.js", "parents": [ "index.html" ], "parentCount": 1,
+                        "rootPaths": [ [ "index.html", "bundle.tpk", "main.js" ] ], "rootPathCount": 1, "truncated": false },
+        "findingCount": 1,
+        "findings": [ { "checkId": "Y1", "level": "YELLOW", "reason": "…", "line": 2, "column": 15,
+                        "evidence": "approve(router, 2n ** 256n - 1n)" } ],
+        "findingsTruncated": false }
+    ],
+    "integrity": { "status": "VERIFIED", "filesVerified": 1, "filesFailed": 0, "unitsOmitted": 0, "findingsOmitted": 0,
+                   "notCountedUnits": 0, "notCountedFindings": 0, "unverifiedUnits": 0, "unverifiedFindings": 0,
+                   "redCounted": 0, "redShown": 0, "redDetailsSuppressed": 0, "snapshotTruncated": false }
+  },
   "lastChanged": "2026-11-18T22:42:08.920Z",
   "lastChecked": "2026-11-25T18:58:12.933Z"
 }`;
@@ -128,7 +168,7 @@ RateLimit-Reset: 37
           </table>
         </div>
         <ul className="reasons">
-          {["green", "grey", "notChecked", "facts", "files", "inspection", "override"].map((key) => <li key={key}>{t(`dev.rule.${key}`)}</li>)}
+          {["green", "grey", "notChecked", "facts", "wallet", "files", "inspection", "graph", "derived", "integrity", "hashes", "override"].map((key) => <li key={key}>{t(`dev.rule.${key}`)}</li>)}
         </ul>
       </section>
 
@@ -143,7 +183,8 @@ RateLimit-Reset: 37
 
       <section className="report-section" aria-labelledby="report">
         <h2 id="report">{t("dev.report.title")}</h2>
-        <p><code>GET /api/v1/sites/1.2.223.tape</code></p>
+        <p><code>GET /api/v1/sites/1.2.123456.tape</code></p>
+        <p className="muted small">{t("dev.report.illustrative")}</p>
         <pre className="code-block"><code>{REPORT_EXAMPLE}</code></pre>
         <p>{t("dev.report.errors")}</p>
         <pre className="code-block"><code>{ERROR_EXAMPLE}</code></pre>

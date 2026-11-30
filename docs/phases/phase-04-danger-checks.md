@@ -1368,3 +1368,60 @@ an in-memory database stand-in and temporary storage. It covers:
 ## Next
 
 Open `phase-05-run-on-its-own.md`.
+
+**Declared containers (Phase 9, S1, R-23).**
+- **Classification:** files declared as compressed, archive or WebAssembly content are candidates, rated only from the content status Phase 3 saved. They are never `media` (`facts.files.mediaSkipped` counts declared image, audio, video, font and PDF types only).
+- **Old records:** an old `SKIPPED_BINARY` record on a declared container is `FILE_NOT_VERIFIED` ("declared as compressed, archive or executable content, and its bytes have not been retrieved, verified and identified").
+- **Ruleset:** the ruleset version changes, so the next authorised full scan re-reads and re-rates every site.
+
+**Payload graph (Phase 9, S3, R-13a).**
+- **Graph completeness and inspection are separate:**
+  - a graph that is not `COMPLETE` (from the Phase 3 result, or any persisted record carrying an issue) adds `PAYLOAD_GRAPH_INCOMPLETE`;
+  - a `COMPLETE` graph never clears anything: an application payload it reached (`SKIPPED_COMPRESSED_APP`) keeps `FILE_COMPRESSED_APP` until stage S4 inspects it;
+  - **S3 cannot move a site out of GREY.**
+- **New incomplete reasons:** `FILE_COMPRESSED_APP`, `PAYLOAD_FAMILY_UNRESOLVED`, `PAYLOAD_UNRESOLVED`, `MANIFEST_HASH_MISMATCH`, `DECOMPRESSION_FAILED`, `DECOMPRESSED_TOO_LARGE`, `DECODER_UNSUPPORTED` and `GRAPH_LIMIT_REACHED`.
+- **Graph-dependent facts:** `SKIPPED_COMPRESSED`, `SKIPPED_COMPRESSED_DATA`, `SKIPPED_OBSOLETE_RELEASE`, `SKIPPED_ARCHIVE` and `SKIPPED_EXECUTABLE` are facts only with a valid `File.provenance` record for the file's current path, fingerprint and status. A legacy row without one, or with a stale or malformed one, is `PAYLOAD_GRAPH_NOT_RUN` (incomplete).
+- **Malformed records:** a malformed or stale record on any other file is `PAYLOAD_PROVENANCE_INVALID`.
+- **Missing graph outcome:** a Phase 3 result without one is `NOT_RUN`, which is incomplete.
+- **Report facts version 4:**
+  - adds `facts.graph` (status, source, reasons, node counts, `uninspectedApplicationNodes`);
+  - adds `facts.files.notInspected.obsolete`;
+  - every older stored report is re-rated (`OLD_REPORT_FORMAT`).
+- **Ruleset:** the ruleset version changes (now covering `lib/phase3-provenance.js`).
+- **Not changed:** precedence (RED > GREY > YELLOW > GREEN), manual overrides and their invalidation.
+- **Schema:** `prisma/migrations/20261129150000_phase9_file_provenance` adds the nullable `File.provenance` JSONB column (additive, not applied to any real database).
+
+**Derived content (Phase 9, S4, R-13b).** Phase 4 never decodes. It rates from the persisted results:
+- **Current units:** a file's derived units are current only when:
+  - its provenance (valid for its current fingerprint and status) lists an inspection under the current ruleset;
+  - the `DerivedContent` rows for that file's current fingerprint and ruleset reproduce exactly that unit set (count and digest).
+  A changed parent fingerprint, derived hash, logical path, format or ruleset makes them stale.
+- **`INSPECTED_DECOMPRESSED`** counts as checked only when every current unit has COMPLETE runs of all nine checks and its evidence was analysed. Otherwise it is `DERIVED_INSPECTION_INCOMPLETE`.
+- **Unchanged reasons:** `FILE_COMPRESSED_APP`, graph and every other reason are unchanged, and only an S4-verified inspection removes the compressed-application blocker.
+- **Derived signs** are current only for current units and only while they carry the file's on-chain fingerprint. RED > GREY > YELLOW > GREEN still applies: a current RED in decoded content gives RED even with other incompleteness.
+- **Evidence:** derived wallet and outside-reference evidence joins the ordinary evidence. Positive evidence counts even when its list was truncated (the total is kept). `usesWallet: NO` and static references `NONE_FOUND` still require a complete inspection.
+- **Wallet classification:** the existing classifier is applied unchanged; see the S4 limitations in the design record.
+- **Report facts:** `facts.graph.derivedInspection` summarises the files, complete files, current units and evidence totals.
+
+**usesWallet (owner-approved definition, Phase 9 S4 correction).** `lib/phase4-wallet-use.js` (`classifyWalletUse`) splits wallet evidence in two:
+- **Application wallet use:** account access, signing, transaction submission, approvals and wallet-approved actions. Only this establishes `usesWallet: YES`.
+- **Capability:** importing a wallet SDK or ethers, merely referencing `window.ethereum`, and read-only provider queries (`eth_chainId`, `eth_call`, balances, blocks). It is reported separately (`facts.usesWallet.capability`) and never decides the fact.
+
+Recognised application use:
+- RPC requests for account, signing, transaction or wallet-action methods, including those made through the application's own request wrapper in a file that references the provider;
+- signing calls;
+- transaction, approval, signing and account-discovery member calls whose receiver is bound, in the same verified file, to the provider, a wallet-backed provider or signer, or a Contract built with one (bounded resolution);
+- helper calls whose helper body routes the method through the wallet provider.
+
+Not counted:
+- calls on `this` or `super` (a bundled SDK's own implementation);
+- transaction, approval and signing calls whose receiver is not structurally connected to the wallet in the same file (a variable name alone is never evidence): these are *unresolved*, never YES, and they prevent NO (the fact is UNKNOWN);
+- unresolvable helpers on `this`;
+- comments and bare strings.
+
+The rule for the fact:
+- `NO` only after a complete inspection with no application wallet use;
+- `UNKNOWN` when inspection is incomplete;
+- positive evidence gives `YES` even when inspection is incomplete.
+
+The nine checks are unchanged: R2 still uses the full `walletUse` evidence, and Y2 still flags capability-level raw `eth_sign`. Derived content contributes through `DerivedContent.walletEvidence` (application items, plus `capability`).

@@ -53,6 +53,7 @@ model Site {
   signs          Sign[]
   mistakeReports MistakeReport[]
   checkRuns      FileCheckRun[]
+  derivedContents DerivedContent[]
 
   @@unique([chain, address])
   @@unique([chain, containerAddress])
@@ -75,10 +76,17 @@ model File {
   downloadedAt DateTime?
   downloadError String? @db.Text
   changeStatus String @default("NEW")
+  // Phase 9 (R-13a payload graph): this file's bounded, versioned graph node
+  // record (role, content class, encoding, family, obsolete release, parents
+  // with evidence, root paths, embedded entries, issues, true totals and
+  // truncation flags). Null means no graph processing applies to the file, or
+  // the latest read has not rebuilt it. See lib/phase3-provenance.js.
+  provenance   Json?
 
   site      Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
   signs     Sign[]
   checkRuns FileCheckRun[]
+  derivedContents DerivedContent[]
 
   @@unique([siteId, path])
   @@index([fingerprint])
@@ -94,11 +102,79 @@ model Sign {
   // SHA-256 of the verified content the sign was found in. A sign counts as
   // current only while it equals the file's current contentSha256.
   contentSha256 String?
+  // Phase 9 S4: set only for a sign found in derived (decompressed or
+  // embedded) content. fileId is then the original inventory file and
+  // contentSha256 its on-chain fingerprint; the linked DerivedContent row
+  // supplies the derived identity (logical path, derived SHA-256). Null keeps
+  // the ordinary meaning unchanged.
+  derivedContentId Int?
 
   site Site @relation(fields: [siteId], references: [id], onDelete: Cascade)
   file File @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  derivedContent DerivedContent? @relation(fields: [derivedContentId], references: [id], onDelete: Cascade)
 
   @@index([siteId, level])
+  @@index([derivedContentId])
+}
+
+// Phase 9 S4 (R-13b): one unit of derived content (a decompressed payload or
+// a TapePack entry) inspected by the nine checks. Its bytes are NOT on-chain:
+// they derive from the original inventory file (fileId), whose on-chain
+// fingerprint at inspection is fileFingerprint. derivedSha256 identifies the
+// derived bytes only. A row is current only while fileFingerprint, the
+// unit's logical path, format, derivedSha256 and rulesetVersion all match the
+// current read and rules.
+model DerivedContent {
+  id                Int      @id @default(autoincrement())
+  siteId            Int
+  fileId            Int
+  fileFingerprint   String
+  logicalPath       String
+  format            String
+  derivedSha256     String
+  derivedBytes      Int
+  // How the unit was derived, outermost first (for example "gzip",
+  // "gzip>tpk-entry", "gzip>tpk-entry>gzip").
+  derivation        String
+  // "on-chain-fingerprint+decode" or "parent-container" (TapePack entry).
+  verificationBasis String
+  rulesetVersion    String
+  // COMPLETE when every applicable check completed; otherwise INCOMPLETE.
+  inspectionStatus  String
+  inspectedAt       DateTime @default(now())
+  // Bounded references to File.provenance: the node, container and parent
+  // paths of this unit, with true totals and truncation flags.
+  provenance        Json?
+  // Bounded evidence for usesWallet and fullyOnChain: items, true total,
+  // truncation flag. Truncated evidence never proves absence.
+  walletEvidence    Json?
+  outsideReferences Json?
+
+  site      Site              @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  file      File              @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  checkRuns DerivedCheckRun[]
+  signs     Sign[]
+
+  @@unique([fileId, fileFingerprint, logicalPath, format, derivedSha256])
+  @@index([siteId])
+}
+
+// Phase 9 S4: one check's outcome on one derived unit under one ruleset.
+// status: COMPLETE, LIMITED, FAILED or NOT_RUN. A run counts only for the
+// current ruleset version.
+model DerivedCheckRun {
+  id               Int      @id @default(autoincrement())
+  derivedContentId Int
+  checkId          String
+  rulesetVersion   String
+  status           String
+  findingCount     Int      @default(0)
+  detail           Json?
+  ranAt            DateTime @default(now())
+
+  derivedContent DerivedContent @relation(fields: [derivedContentId], references: [id], onDelete: Cascade)
+
+  @@unique([derivedContentId, checkId, rulesetVersion])
 }
 
 // Whether one danger check completed for one file's verified content.

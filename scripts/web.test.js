@@ -183,3 +183,19 @@ test("untyped-file wording exists in both languages and only declared media is c
   assert.equal(fileStatusKey({ downloadStatus: "SKIPPED_BINARY", type: "image/png" }), "SKIPPED_BINARY");
   assert.equal(fileStatusKey({ downloadStatus: "SKIPPED_UNSUPPORTED_TEXT", type: "application/octet-stream" }), "SKIPPED_UNSUPPORTED_TEXT");
 });
+
+test("R-23: website mirrors of the declared-container lists match Phase 3, and legacy declared containers are not media", async () => {
+  const phase3 = await import("../lib/phase3-files.js");
+  const present = await import("../lib/web/present.js");
+  assert.deepEqual([...present.DECLARED_CONTAINER_MIME_TYPES].sort(), [...phase3.DECLARED_CONTAINER_MIME_TYPES.keys()].sort());
+  assert.deepEqual([...present.DECLARED_CONTAINER_EXTENSIONS].sort(), [...phase3.DECLARED_CONTAINER_EXTENSIONS.keys()].sort());
+  const { fileStatusKey } = present;
+  assert.equal(fileStatusKey({ path: "app.js.gz", type: "application/gzip", downloadStatus: "SKIPPED_BINARY" }), "NOT_CONTENT_CHECKED_DECLARED");
+  assert.equal(fileStatusKey({ path: "engine.wasm", type: "application/wasm", downloadStatus: "SKIPPED_BINARY" }), "NOT_CONTENT_CHECKED_DECLARED");
+  assert.equal(fileStatusKey({ path: "bundle.gz", type: "", downloadStatus: "SKIPPED_BINARY" }), "NOT_CONTENT_CHECKED_DECLARED");
+  assert.equal(fileStatusKey({ path: "logo.png", type: "image/png", downloadStatus: "SKIPPED_BINARY" }), "SKIPPED_BINARY");
+  assert.equal(fileStatusKey({ path: "app.js.gz", type: "application/gzip", downloadStatus: "SKIPPED_COMPRESSED_USED" }), "SKIPPED_COMPRESSED_USED");
+  const { MESSAGES } = await import("../lib/web/i18n.js");
+  assert.ok(MESSAGES.en["report.file.NOT_CONTENT_CHECKED_DECLARED"] && MESSAGES.zh["report.file.NOT_CONTENT_CHECKED_DECLARED"]);
+  assert.doesNotMatch(MESSAGES.en["report.file.NOT_CONTENT_CHECKED_DECLARED"], /image or media/i);
+});

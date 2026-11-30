@@ -288,7 +288,8 @@ async function snapshot(db, address) {
   };
 }
 
-const completePhase3 = { active: true, grey: false, changed: false, stats: { errorCount: 0 }, inventory: { enumeration: "COMPLETE", reconciliation: "COMPLETE", reason: null } };
+// Phase 9 S3: a Phase 3 read also reports its payload-graph outcome.
+const completePhase3 = { active: true, grey: false, changed: false, stats: { errorCount: 0 }, inventory: { enumeration: "COMPLETE", reconciliation: "COMPLETE", reason: null }, graph: { status: "COMPLETE", reasons: [], reasonCount: 0, summary: null } };
 
 // ---------------------------------------------------------------- 1, 6. full pipeline
 
@@ -1257,5 +1258,62 @@ test("trust: an ordinary discovery failure keeps its behaviour and verifies targ
     assert.equal(result.counters.sitesRated, 1);
     assert.deepEqual(seen, [["1.2.60.tape"]]);
     assert.equal(result.trustFailure, null);
+  });
+});
+
+// ---------------------------------------------------------------- Phase 9 S3: payload-graph outcomes
+
+test("S3: a full scan carries each site's payload-graph outcome into Phase 4 and its report facts", async () => {
+  await withRoot("graph", async (root) => {
+    const { db, world } = scenario({ "1.2.70.tape": cleanSite(), "1.2.71.tape": cleanSite(), "1.2.72.tape": cleanSite() });
+    const { processSiteFiles } = await import("../lib/phase3-reader.js");
+    const result = await scan({
+      db, world, root,
+      readSite: async (input) => {
+        const read = await processSiteFiles(input);
+        if (input.siteRecord.address === "1.2.71.tape") {
+          return { ...read, grey: true, graph: { status: "PARTIAL", reason: null, reasons: [{ code: "CHILD_MISSING", path: "index.html", detail: "code/x.js.gz" }], reasonCount: 1, summary: null } };
+        }
+        if (input.siteRecord.address === "1.2.72.tape") {
+          return { ...read, grey: true, graph: { status: "PARTIAL", reason: "The payload graph stopped with an error", reasons: [{ code: "GRAPH_ERROR", path: null, detail: "synthetic failure" }], reasonCount: 1, summary: null } };
+        }
+        return read;
+      },
+      rate: (input) => rateSite(input),
+    });
+    const complete = siteRow(db, "1.2.70.tape");
+    assert.equal(complete.autoColour, "GREEN");
+    assert.equal(complete.reportFacts.facts.graph.status, "COMPLETE");
+    assert.equal(complete.reportFacts.facts.graph.source, "phase3");
+    const partial = siteRow(db, "1.2.71.tape");
+    assert.equal(partial.autoColour, "GREY", "an incomplete graph never rates GREEN");
+    assert.equal(partial.reportFacts.facts.graph.status, "PARTIAL");
+    assert.ok(partial.reportFacts.inspection.incompleteReasons.some((entry) => entry.code === "PAYLOAD_GRAPH_INCOMPLETE"));
+    assert.equal(siteRow(db, "1.2.72.tape").autoColour, "GREY");
+    assert.equal(result.counters.sitesWithGraphIncomplete, 2);
+    // A PARTIAL graph is a content outcome; only a graph error is an operational failure.
+    assert.equal(result.counters.siteErrors, 1);
+    const codes = db.state.scans.at(-1).errors.samples.map((sample) => `${sample.code}:${sample.address}`);
+    assert.ok(codes.includes("PAYLOAD_GRAPH_ERROR:1.2.72.tape"));
+    assert.equal(result.status, "PARTIAL");
+  });
+});
+
+test("S3: a Phase 3 result without a graph outcome is never treated as complete", async () => {
+  await withRoot("graph-missing", async (root) => {
+    const { db, world } = scenario({ "1.2.73.tape": cleanSite() });
+    const { processSiteFiles } = await import("../lib/phase3-reader.js");
+    const result = await scan({
+      db, world, root,
+      readSite: async (input) => {
+        const { graph, ...withoutGraph } = await processSiteFiles(input);
+        assert.equal(graph.status, "COMPLETE");
+        return withoutGraph;
+      },
+      rate: (input) => rateSite(input),
+    });
+    assert.equal(siteRow(db, "1.2.73.tape").autoColour, "GREY");
+    assert.equal(siteRow(db, "1.2.73.tape").reportFacts.facts.graph.status, "NOT_RUN");
+    assert.equal(result.counters.sitesWithGraphIncomplete, 1);
   });
 });
