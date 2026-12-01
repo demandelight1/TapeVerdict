@@ -3,11 +3,11 @@
   "chainId": 196,
   "factory": "0x1f09daefa827f02cbb40967cc91b259763760761",
   "evidence": {
-    "block": 77005955,
-    "blockHash": "0x3c3a854bc6f0f3affb45265be760c616c84ed6ed81ba02f5969af77e748ce7e9",
-    "blockTime": "2026-11-27T10:23:11.000Z",
-    "observedCpuCountAtEvidenceBlock": 456,
-    "factoryNonceAtEvidenceBlock": 916,
+    "block": 77365615,
+    "blockHash": "0xebdb6a2cac856e9467915234ca21ab09356573a27ba00b42f51a5fa7e38cd8c9",
+    "blockTime": "2026-12-01T14:17:31.000Z",
+    "observedCpuCountAtEvidenceBlock": 467,
+    "factoryNonceAtEvidenceBlock": 938,
     "operators": [
       {
         "operator": "okx",
@@ -18,9 +18,9 @@
         "endpoint": "https://xlayer.drpc.org"
       }
     ],
-    "census": "Complete read-only census at this block: factory identity and all 456 cpuAt entries (cpuAt, isCPU, runtime code, beacon/implementation/admin slots) read from both operators separately; every accepted value agreed (6373 requests, 0 disagreements). 36 reads in the first pass failed only through dRPC HTTP 429 rate limiting; they were re-read in a second pass at the same block and agreed. Block hash agreed by both operators before and after the census."
+    "census": "Incremental read-only review at this block, not a full re-census: cpuCount (467), factory nonce (938) and indexes 456-466 (cpuAt, isCPU, runtime code and executable fingerprint, beacon/implementation/admin slots, companion, deployment transaction) read from both operators separately; every accepted value agreed (1266 requests, 0 disagreements, 0 unagreed, 11 agreed reverts for 'index did not exist yet'). Factory nonces 916-937 are contiguous: no other contract was created between the previous evidence block and this one. Indexes 0-455 were NOT re-read at this block: they are carried forward unchanged from the complete two-operator census at block 77005955 (0x3c3a854bc6f0f3affb45265be760c616c84ed6ed81ba02f5969af77e748ce7e9, 2026-11-27T10:23:11.000Z, 456 processors, factory nonce 916; baseline digest 0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda, preserved verbatim at config/history/processor-baseline-456-0xb6f5d753-2026-12-01.json). Every entry, old and new, is verified against the chain at the pinned block of each scan. Review report: processors-review-from-456-2026-12-01T14-23-39-753Z.json."
   },
-  "approvedCount": 456,
+  "approvedCount": 467,
   "pendingIndices": [],
   "processors": [
     {
@@ -2302,14 +2302,69 @@
       "index": 455,
       "address": "0xdfd3a2bb3a0b8bcdebcd2230671c0af335b6a322",
       "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 456,
+      "address": "0x6eac4d5ca7fc219bfeaa3770b8a1df640130bdd3",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 457,
+      "address": "0xdf516349d0be42a49de66f7b343867b2808585f9",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 458,
+      "address": "0xc918a6b688494caae83daede5ea0b643efabf1fd",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 459,
+      "address": "0x9bd1d2f2e43509b4cfb054df5456792291bd98a4",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 460,
+      "address": "0xc97ac85b6364b3b20101e4df198feedf648183fc",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 461,
+      "address": "0x099004aaf7142fb7ad849c4714cf943583bca773",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 462,
+      "address": "0xc82703588168cbbfbadf53044fa74284a071919e",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 463,
+      "address": "0x2e9cf41782e094eb954f59cb0f3713c5f5fdf611",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 464,
+      "address": "0xc24719a7f476898a72080b03ab77ff609114f8b5",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 465,
+      "address": "0x35c6ecb626f32663ad3b11d4312cec17e6b854a6",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
+    },
+    {
+      "index": 466,
+      "address": "0xe438c515597a446f305ce52d5aa240ca00db2143",
+      "codeKeccak256": "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545"
     }
   ],
   "integrity": {
     "algorithm": "keccak256(canonical-json(all fields except integrity)); canonical JSON sorts object keys at every level and has no whitespace",
-    "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+    "digest": "0x45b12008ca3bad1aad162865d9a67e29389d054ba65b5fc8213ee94ce5c6ce72",
     "supersedes": {
-      "digest": "0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3",
-      "reason": "Supersedes the 453-entry baseline (digest 0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3; evidence block 76967411, hash 0x6273ad1534494c4feeece087b5835575f55efd32e575f906b9744cb24d21a156, observedCpuCountAtEvidenceBlock 455, factory nonce 914, pendingIndices [453, 454]; that baseline itself replaced audit proposal 0x5b3ac55b9536410814520ed5645e749fe2320e4f810bd801f5784ddde51c417a). Extends the approved list to 456: indexes 453, 454 and 455 added after read-only review; indexes 0-452 verified unchanged by this census."
+      "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+      "reason": "Supersedes the 456-entry baseline (digest 0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda; evidence block 77005955, hash 0x3c3a854bc6f0f3affb45265be760c616c84ed6ed81ba02f5969af77e748ce7e9, complete census of indexes 0-455). Extends the approved list to 467: indexes 456-466 added after read-only two-operator review at block 77365615 (0xebdb6a2cac856e9467915234ca21ab09356573a27ba00b42f51a5fa7e38cd8c9) and explicit owner approval; indexes 0-455 carried forward verbatim (not re-censused)."
     }
   }
 }

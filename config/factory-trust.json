@@ -127,15 +127,15 @@
   },
   "processorBaseline": {
     "file": "config/processor-baseline.json",
-    "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+    "digest": "0x45b12008ca3bad1aad162865d9a67e29389d054ba65b5fc8213ee94ce5c6ce72",
     "supersedes": {
-      "digest": "0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3",
-      "reason": "Supersedes the 453-entry baseline (digest 0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3; evidence block 76967411, hash 0x6273ad1534494c4feeece087b5835575f55efd32e575f906b9744cb24d21a156, observedCpuCountAtEvidenceBlock 455, factory nonce 914, pendingIndices [453, 454]; that baseline itself replaced audit proposal 0x5b3ac55b9536410814520ed5645e749fe2320e4f810bd801f5784ddde51c417a). Extends the approved list to 456: indexes 453, 454 and 455 added after read-only review; indexes 0-452 verified unchanged by this census."
+      "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+      "reason": "Supersedes the 456-entry baseline (digest 0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda; evidence block 77005955, hash 0x3c3a854bc6f0f3affb45265be760c616c84ed6ed81ba02f5969af77e748ce7e9, complete census of indexes 0-455). Extends the approved list to 467: indexes 456-466 added after read-only two-operator review at block 77365615 (0xebdb6a2cac856e9467915234ca21ab09356573a27ba00b42f51a5fa7e38cd8c9) and explicit owner approval; indexes 0-455 carried forward verbatim (not re-censused)."
     },
     "approval": {
       "approvedBy": "TapeVerdict Project Owner",
-      "approvedAt": "2026-11-27T10:47:29.571Z",
-      "note": "Approved ordered baseline of 456 processor identities, indexes 0–455, verified at block 77,005,955 through independent OKX and dRPC agreement. New processors and changes to existing entries require explicit human review before inclusion."
+      "approvedAt": "2026-12-01T14:35:01.189Z",
+      "note": "Approved ordered baseline of 467 processor identities, indexes 0–466. Indexes 0–455 were verified by the complete census at block 77,005,955; indexes 456–466 were added after read-only review at block 77,365,615 through independent OKX and dRPC agreement. This approval records reviewed operational identities; it does not certify the factory, the processor implementation or any processor's code as safe. New processors and changes to existing entries require explicit human review before inclusion."
     }
   }
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -88,34 +89,57 @@ test("executable fingerprint strips only plausible trailing metadata; canonical 
 
 // ---------------------------------------------------------------- committed configuration
 
-test("committed baseline: the approved 456 entries (0-455), evidence block 77005955, digest recorded in both files", () => {
+test("committed baseline: the approved 467 entries (0-466), incremental evidence block 77365615, digest recorded in both files", () => {
   const b = COMMITTED_BASELINE;
   assert.equal(b.chainId, 196);
   assert.equal(b.factory, "0x1f09daefa827f02cbb40967cc91b259763760761");
-  assert.equal(b.approvedCount, 456);
-  assert.equal(b.processors.length, 456);
+  assert.equal(b.approvedCount, 467);
+  assert.equal(b.processors.length, 467);
   b.processors.forEach((entry, i) => assert.equal(entry.index, i));
+  assert.equal(new Set(b.processors.map((entry) => entry.address)).size, 467, "no duplicate address");
   assert.deepEqual(b.pendingIndices, []);
-  assert.equal(b.evidence.observedCpuCountAtEvidenceBlock, 456);
-  assert.equal(b.evidence.factoryNonceAtEvidenceBlock, 916);
-  assert.equal(b.evidence.block, 77005955);
-  assert.equal(b.evidence.blockHash, "0x3c3a854bc6f0f3affb45265be760c616c84ed6ed81ba02f5969af77e748ce7e9");
+  assert.equal(b.evidence.observedCpuCountAtEvidenceBlock, 467);
+  assert.equal(b.evidence.factoryNonceAtEvidenceBlock, 938);
+  assert.equal(b.evidence.block, 77365615);
+  assert.equal(b.evidence.blockHash, "0xebdb6a2cac856e9467915234ca21ab09356573a27ba00b42f51a5fa7e38cd8c9");
   assert.deepEqual(b.evidence.operators.map((entry) => entry.operator), ["okx", "drpc"]);
+  // The evidence is honest about scope: an incremental review, not a full re-census.
+  assert.match(b.evidence.census, /not a full re-census/);
+  assert.match(b.evidence.census, /Indexes 0-455 were NOT re-read at this block/);
+  assert.match(b.evidence.census, /block 77005955/);
   assert.equal(b.processors[453].address, P453);
   assert.equal(b.processors[454].address, P454);
   assert.equal(b.processors[455].address, "0xdfd3a2bb3a0b8bcdebcd2230671c0af335b6a322");
+  assert.equal(b.processors[456].address, "0x6eac4d5ca7fc219bfeaa3770b8a1df640130bdd3");
+  assert.equal(b.processors[466].address, "0xe438c515597a446f305ce52d5aa240ca00db2143");
+  for (const entry of b.processors.slice(456)) assert.equal(entry.codeKeccak256, "0x8c799a18cd8e0d5f5f3c0cec4fbc145e2daf79f70c2b131c09d0f380921db545");
   const digest = baselineDigest(b);
-  assert.equal(digest, "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda");
+  assert.equal(digest, "0x45b12008ca3bad1aad162865d9a67e29389d054ba65b5fc8213ee94ce5c6ce72");
   assert.equal(b.integrity.digest, digest);
   assert.equal(COMMITTED_TRUST.processorBaseline.digest, digest);
-  assert.equal(b.integrity.supersedes.digest, "0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3");
+  assert.equal(b.integrity.supersedes.digest, "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda");
   assert.equal(COMMITTED_TRUST.processorBaseline.supersedes.digest, b.integrity.supersedes.digest);
 });
 
-test("history: the superseded 453-entry baseline is kept verbatim with structured evidence", () => {
+test("history: the superseded 453- and 456-entry baselines are kept verbatim with structured evidence", () => {
   assert.equal(HISTORY.schema, "tapeverdict.processor-baseline-history/1");
   assert.equal(HISTORY.current.digest, COMMITTED_BASELINE.integrity.digest);
-  assert.equal(HISTORY.superseded.length, 1);
+  assert.equal(HISTORY.current.approvedCount, 467);
+  assert.equal(HISTORY.superseded.length, 2);
+  // The 456-entry baseline (complete census at block 77005955), preserved byte-for-byte.
+  const prior = HISTORY.superseded[1];
+  const priorText = readFileSync(new URL(prior.file, ROOT));
+  assert.equal(createHash("sha256").update(priorText).digest("hex"), prior.sha256);
+  const priorBaseline = JSON.parse(priorText.toString("utf8"));
+  assert.equal(baselineDigest(priorBaseline), "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda");
+  assert.equal(prior.digest, priorBaseline.integrity.digest);
+  assert.equal(priorBaseline.approvedCount, 456);
+  assert.equal(priorBaseline.evidence.block, 77005955);
+  assert.deepEqual(prior.evidence, priorBaseline.evidence);
+  assert.equal(prior.supersededBy, COMMITTED_BASELINE.integrity.digest);
+  assert.equal(prior.supersededAt, HISTORY.current.approvedAt);
+  priorBaseline.processors.forEach((entry, i) => assert.deepEqual(COMMITTED_BASELINE.processors[i], entry, `index ${i} carried forward verbatim`));
+  // The 453-entry baseline before it.
   const old = HISTORY.superseded[0];
   const file = readFileSync(new URL(old.file, ROOT));
   const oldBaseline = JSON.parse(file.toString("utf8"));
@@ -125,8 +149,8 @@ test("history: the superseded 453-entry baseline is kept verbatim with structure
   assert.deepEqual(oldBaseline.pendingIndices, [453, 454]);
   assert.equal(oldBaseline.evidence.block, 76967411);
   assert.deepEqual(old.evidence, oldBaseline.evidence);
-  assert.equal(old.supersededBy, COMMITTED_BASELINE.integrity.digest);
-  assert.equal(old.supersededAt, HISTORY.current.approvedAt);
+  assert.equal(old.supersededBy, "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda");
+  assert.equal(old.supersededAt, "2026-11-27T10:47:29.571Z");
   oldBaseline.processors.forEach((entry, i) => {
     assert.equal(COMMITTED_BASELINE.processors[i].address, entry.address, `index ${i} unchanged`);
     assert.equal(COMMITTED_BASELINE.processors[i].codeKeccak256, entry.codeKeccak256);
@@ -153,7 +177,7 @@ test("committed factory trust: pinned identities, explicit human approvals, 0x33
     assert.ok(!Number.isNaN(Date.parse(approval.approvedAt)));
   }
   assert.equal(impl.approval.note, "Approved as an operational identity for X Layer discovery. Runtime address and bytecode hash verified against the complete 456-processor census at block 77,005,955 through independent OKX and dRPC agreement. Source code remains unverified. This approval does not certify the implementation as safe.");
-  assert.equal(t.processorBaseline.approval.note, "Approved ordered baseline of 456 processor identities, indexes 0–455, verified at block 77,005,955 through independent OKX and dRPC agreement. New processors and changes to existing entries require explicit human review before inclusion.");
+  assert.equal(t.processorBaseline.approval.note, "Approved ordered baseline of 467 processor identities, indexes 0–466. Indexes 0–455 were verified by the complete census at block 77,005,955; indexes 456–466 were added after read-only review at block 77,365,615 through independent OKX and dRPC agreement. This approval records reviewed operational identities; it does not certify the factory, the processor implementation or any processor's code as safe. New processors and changes to existing entries require explicit human review before inclusion.");
   assert.equal(t.owner.address, "0xb3d85b42a045c1a88d800cad0f55d2566a4d3138");
   assert.equal(t.owner.safe.threshold, 3);
   assert.equal(t.owner.safe.owners.length, 5);
@@ -165,8 +189,8 @@ test("committed factory trust: pinned identities, explicit human approvals, 0x33
 
 test("runtime loads the approved files; removing any approval or editing the baseline still fails closed", () => {
   const policy = loadTrustPolicy();
-  assert.equal(policy.digest, "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda");
-  assert.equal(policy.baseline.approvedCount, 456);
+  assert.equal(policy.digest, "0x45b12008ca3bad1aad162865d9a67e29389d054ba65b5fc8213ee94ce5c6ce72");
+  assert.equal(policy.baseline.approvedCount, 467);
   const review = loadTrustForReview();
   assert.equal(review.runtimeReady, true);
   assert.deepEqual(review.missingApprovals, []);
@@ -176,17 +200,18 @@ test("runtime loads the approved files; removing any approval or editing the bas
     throwsTrust(() => buildTrustPolicy({ factoryTrust, processorBaseline: COMMITTED_BASELINE }), "trust-approval-missing");
   }
   const edited = structuredClone(COMMITTED_BASELINE);
-  edited.processors[455].address = `0x${"77".repeat(20)}`;
+  edited.processors[466].address = `0x${"77".repeat(20)}`;
   throwsTrust(() => buildTrustPolicy({ factoryTrust: COMMITTED_TRUST, processorBaseline: edited }), "baseline-digest-mismatch");
 });
 
-test("a 457th processor beyond the approved 456 is a hard stop", async () => {
+test("a 468th processor beyond the approved 467 is a hard stop", async () => {
+  assert.equal(ALL.length, 467);
   const policy = buildTrustPolicy(syntheticTrust({ processors: ALL }));
   const chain = makeTrustChain({ processors: ALL, extra: [`0x${"45".repeat(20)}`] });
   const { read } = directReader(chain);
-  await assert.rejects(verifyProcessorTable({ read, block: BLOCK, policy }), (error) => error.code === "processor-unapproved" && error.details.unapproved[0].index === 456);
+  await assert.rejects(verifyProcessorTable({ read, block: BLOCK, policy }), (error) => error.code === "processor-unapproved" && error.details.unapproved[0].index === 467);
   const exact = makeTrustChain({ processors: ALL });
-  assert.equal((await verifyProcessorTable({ read: directReader(exact).read, block: BLOCK, policy })).length, 456);
+  assert.equal((await verifyProcessorTable({ read: directReader(exact).read, block: BLOCK, policy })).length, 467);
 });
 
 test("the TapeKit factory-seal reference and its mismatch warning are unchanged", () => {

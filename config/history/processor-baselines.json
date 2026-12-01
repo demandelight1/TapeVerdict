@@ -3,12 +3,12 @@
   "description": "Structured history of processor baselines. Each superseded baseline file is kept verbatim so its digest can be recomputed (npm run processors:digest computes the active one; lib/phase2-trust.js baselineDigest() any of them). The runtime guard reads only config/processor-baseline.json.",
   "current": {
     "file": "config/processor-baseline.json",
-    "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
-    "approvedCount": 456,
-    "evidenceBlock": 77005955,
-    "evidenceBlockHash": "0x3c3a854bc6f0f3affb45265be760c616c84ed6ed81ba02f5969af77e748ce7e9",
+    "digest": "0x45b12008ca3bad1aad162865d9a67e29389d054ba65b5fc8213ee94ce5c6ce72",
+    "approvedCount": 467,
+    "evidenceBlock": 77365615,
+    "evidenceBlockHash": "0xebdb6a2cac856e9467915234ca21ab09356573a27ba00b42f51a5fa7e38cd8c9",
     "approvedBy": "TapeVerdict Project Owner",
-    "approvedAt": "2026-11-27T10:47:29.571Z"
+    "approvedAt": "2026-12-01T14:35:01.189Z"
   },
   "superseded": [
     {
@@ -58,6 +58,50 @@
       "supersededAt": "2026-11-27T10:47:29.571Z",
       "supersessionReason": "Extended to 456 approved processors (indexes 453, 454, 455 added) after read-only review and a complete two-operator census at block 77005955 confirmed indexes 0-452 unchanged.",
       "backup": ".tapeverdict-data/backups/config-before-456-approval-2026-11-27T10-47-29-452Z"
+    },
+    {
+      "file": "config/history/processor-baseline-456-0xb6f5d753-2026-12-01.json",
+      "sha256": "ef07350ca776f68b0bdccdd729486f6332ca58e0ea57cb9368f0bc7c225c2fb8",
+      "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+      "approvedCount": 456,
+      "indexes": "0-455",
+      "pendingIndices": [],
+      "evidence": {
+        "block": 77005955,
+        "blockHash": "0x3c3a854bc6f0f3affb45265be760c616c84ed6ed81ba02f5969af77e748ce7e9",
+        "blockTime": "2026-11-27T10:23:11.000Z",
+        "observedCpuCountAtEvidenceBlock": 456,
+        "factoryNonceAtEvidenceBlock": 916,
+        "operators": [
+          {
+            "operator": "okx",
+            "endpoint": "https://rpc.xlayer.tech"
+          },
+          {
+            "operator": "drpc",
+            "endpoint": "https://xlayer.drpc.org"
+          }
+        ],
+        "census": "Complete read-only census at this block: factory identity and all 456 cpuAt entries (cpuAt, isCPU, runtime code, beacon/implementation/admin slots) read from both operators separately; every accepted value agreed (6373 requests, 0 disagreements). 36 reads in the first pass failed only through dRPC HTTP 429 rate limiting; they were re-read in a second pass at the same block and agreed. Block hash agreed by both operators before and after the census."
+      },
+      "approvalStatus": "approved by TapeVerdict Project Owner at 2026-11-27T10:47:29.571Z",
+      "factoryTrustRecordAtSupersession": {
+        "file": "config/processor-baseline.json",
+        "digest": "0xb6f5d753cf2ee30e3cfdc3ae524417e8f3cd6cf9c6d049e7bf064461beb33dda",
+        "supersedes": {
+          "digest": "0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3",
+          "reason": "Supersedes the 453-entry baseline (digest 0x25a9001fe72d292b02257e82767fe915cfd55f83ae6391beb215220cd31d53a3; evidence block 76967411, hash 0x6273ad1534494c4feeece087b5835575f55efd32e575f906b9744cb24d21a156, observedCpuCountAtEvidenceBlock 455, factory nonce 914, pendingIndices [453, 454]; that baseline itself replaced audit proposal 0x5b3ac55b9536410814520ed5645e749fe2320e4f810bd801f5784ddde51c417a). Extends the approved list to 456: indexes 453, 454 and 455 added after read-only review; indexes 0-452 verified unchanged by this census."
+        },
+        "approval": {
+          "approvedBy": "TapeVerdict Project Owner",
+          "approvedAt": "2026-11-27T10:47:29.571Z",
+          "note": "Approved ordered baseline of 456 processor identities, indexes 0–455, verified at block 77,005,955 through independent OKX and dRPC agreement. New processors and changes to existing entries require explicit human review before inclusion."
+        }
+      },
+      "supersededBy": "0x45b12008ca3bad1aad162865d9a67e29389d054ba65b5fc8213ee94ce5c6ce72",
+      "supersededAt": "2026-12-01T14:35:01.189Z",
+      "supersessionReason": "Extended to 467 approved processors (indexes 456-466 added) after read-only two-operator review and explicit owner approval; indexes 0-455 carried forward unchanged (not re-censused).",
+      "backup": ".tapeverdict-data/backups/config-before-467-approval-2026-12-01T14-35-01-189Z"
     }
   ]
 }
