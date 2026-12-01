@@ -13,8 +13,9 @@ export function SiteHeader({ t, showLanguages = false }) {
   return (
     <header className="topbar">
       <Link className="wordmark" href="/" aria-label={t("nav.homeLabel")}>
-        <span className="wordmark-mark" aria-hidden="true">T</span>
-        <span>TapeVerdict</span>
+        {/* Official wordmark (public/brand/tapeverdict-logo.svg, 1500×360), drawn for the dark header.
+            Explicit width and height keep its proportions and reserve its space (no layout shift). */}
+        <img className="wordmark-logo" src="/brand/tapeverdict-logo.svg" alt="TapeVerdict" width="150" height="36" />
       </Link>
       <nav className="topnav" aria-label={t("nav.label")}>
         <NavLinks labels={labels} />
