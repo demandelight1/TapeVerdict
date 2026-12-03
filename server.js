@@ -32,8 +32,8 @@ const server = createServer((request, response) => {
   console.log(`TapeVerdict ready on http://${hostname === "0.0.0.0" ? "localhost" : hostname}:${port} (trusted proxy hops: ${trustedHops})`);
 });
 
-// SIGTERM/SIGINT: finish open requests, then disconnect the database clients
-// the pages created (they live on globalThis; nothing new is opened here).
+// SIGTERM/SIGINT: finish open requests, then close the database and Redis
+// clients the pages created (they live on globalThis; nothing new is opened).
 installShutdownHandlers(createGracefulShutdown({
   server,
   closeApp: () => app.close(),
