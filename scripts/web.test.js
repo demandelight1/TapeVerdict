@@ -143,7 +143,10 @@ test("website code never renders raw HTML, never writes, never starts scans", ()
     const isDictionary = /lib[\\/]web[\\/]i18n(-checks)?\.js$/.test(name);
     assert.doesNotMatch(source, isDictionary ? /dangerouslySetInnerHTML|innerHTML/ : /dangerouslySetInnerHTML|innerHTML|eval\(|new Function/, `${name} must not render raw markup`);
     // The one permitted write: lib/web/mistake-store.js may create a MistakeReport, and nothing else.
-    const writes = name.split(path.sep).join("/") === "lib/web/mistake-store.js" ? source.replace("mistakeReport.create(", "") : source;
+    // The one permitted raw query: lib/web/health.js may run exactly `SELECT 1` (read-only client), and nothing else.
+    const posix = name.split(path.sep).join("/");
+    const writes = posix === "lib/web/mistake-store.js" ? source.replace("mistakeReport.create(", "")
+      : posix === "lib/web/health.js" ? source.replace("$queryRaw`SELECT 1`", "") : source;
     assert.doesNotMatch(writes, /\b(site|file|sign|scan|fileCheckRun|mistakeReport)\s*\.\s*(create|createMany|update|updateMany|upsert|delete|deleteMany)\s*\(|\$executeRaw\w*|\$queryRaw\w*|\$transaction/, `${name} must not write to the database`);
     assert.doesNotMatch(source, /phase2-|phase3-|phase5-|phase4-site-rating|scripts\//, `${name} must not import discovery, retrieval, scanning or rating code`);
     assert.doesNotMatch(source, /lib\/prisma\.js|\.\.\/prisma\.js/, `${name} must use the read-only client`);

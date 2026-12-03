@@ -241,8 +241,17 @@ function routeFiles(dir) {
 }
 
 test("every public link is GET-only and rate limited", () => {
-  const files = routeFiles(path.join(ROOT, "app", "api"));
-  assert.equal(files.length, 3);
+  const all = routeFiles(path.join(ROOT, "app", "api"));
+  // app/api holds the three public links (v1) and the hosting health check, nothing else.
+  const health = path.join(ROOT, "app", "api", "health", "route.js");
+  assert.equal(all.length, 4);
+  assert.ok(all.includes(health));
+  const files = all.filter((file) => file !== health);
+  assert.ok(files.every((file) => file.startsWith(path.join(ROOT, "app", "api", "v1") + path.sep)));
+  // The health check is GET-only and deliberately outside the limiter (it reads no site data).
+  const healthSource = readFileSync(health, "utf8");
+  assert.deepEqual([...healthSource.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1]), ["GET"]);
+  assert.doesNotMatch(healthSource, /publicJson|publicSvg|public-http/);
   for (const file of files) {
     const source = readFileSync(file, "utf8");
     assert.deepEqual([...source.matchAll(/export (?:async )?function (\w+)/g)].map((m) => m[1]), ["GET"], file);

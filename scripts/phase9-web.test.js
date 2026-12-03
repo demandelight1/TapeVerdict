@@ -587,9 +587,11 @@ test("derived presentation never executes or imports site content, and stays rea
   };
   walk(path.join(ROOT, "app"));
   // S5 adds no endpoint: the route set is exactly the pre-existing one (the
-  // report-a-mistake form is the only, pre-existing, POST route).
+  // report-a-mistake form is the only, pre-existing, POST route), plus the
+  // GET-only hosting health check (app/api/health, scripts/server-runtime.test.js).
   const relative = routes.map((route) => path.relative(ROOT, route).split(path.sep).join("/")).sort();
   assert.deepEqual(relative, [
+    "app/api/health/route.js",
     "app/api/v1/badge/[address]/route.js", "app/api/v1/sites/[address]/route.js", "app/api/v1/sites/route.js",
     "app/lang/route.js", "app/lang/status/route.js", "app/report-mistake/submit/route.js", "app/search/route.js",
   ]);
