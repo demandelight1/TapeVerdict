@@ -30,8 +30,8 @@
     "phase8:integration": "node scripts/phase8-integration.js"
   },
   "dependencies": {
-    "@prisma/adapter-pg": "^7.10.0",
-    "@prisma/client": "^7.10.0",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "dotenv": "^18.0.10",
     "ioredis": "6.0.0",
     "next": "^16.4.6",
@@ -40,6 +40,6 @@
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "prisma": "^7.10.0"
+    "prisma": "7.10.1"
   }
 }
